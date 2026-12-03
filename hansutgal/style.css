@@ -33,7 +33,7 @@ button { font: inherit; color: inherit; }
   max-width: 380px; width: 100%; margin: auto; padding: 32px 22px;
   display: flex; flex-direction: column; gap: 12px; text-align: center;
 }
-.logo { font-size: 64px; line-height: 1; animation: bob 2.4s ease-in-out infinite; }
+.logo { width: 120px; height: 120px; margin: 0 auto; animation: bob 2.4s ease-in-out infinite; }
 @keyframes bob { 50% { transform: translateY(-6px) rotate(-6deg); } }
 h1 { margin: 4px 0 0; font-size: 34px; letter-spacing: 2px; }
 .tagline { margin: 0 0 12px; color: var(--muted); }
@@ -99,10 +99,10 @@ h3 { margin: 14px 0 8px; font-size: 15px; color: var(--muted); font-weight: 700;
 
 .hand { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .card {
-  background: linear-gradient(160deg, #3d2c20, #2a1f17); border: 2px solid var(--line); border-radius: 12px;
+  background: linear-gradient(160deg, var(--c1, #3d2c20), var(--c2, #2a1f17)); border: 2px solid var(--line); border-radius: 12px;
   padding: 10px 4px; text-align: center; cursor: pointer; user-select: none; transition: transform .12s, border-color .12s;
 }
-.card .em { font-size: 30px; display: block; }
+.card .em { display: block; width: 100%; aspect-ratio: 1; max-width: 64px; margin: 0 auto; }
 .card .nm { font-size: 12px; font-weight: 700; display: block; margin-top: 2px; }
 .card.sel { border-color: var(--accent); transform: translateY(-6px); box-shadow: 0 6px 16px rgba(255, 181, 71, .25); }
 .card.used { opacity: .25; pointer-events: none; }
@@ -117,14 +117,12 @@ h3 { margin: 14px 0 8px; font-size: 15px; color: var(--muted); font-weight: 700;
 .pot.clickable { border-color: #6b5140; }
 .pot.chosen { border-color: var(--good); box-shadow: 0 0 0 3px rgba(123, 216, 143, .2); }
 .pot.disabled { cursor: default; }
-.pot .pe { font-size: 40px; line-height: 1.1; }
+.pot .pe { width: 100%; max-width: 130px; aspect-ratio: 1.2; margin: -4px auto 0; }
 .pot .pn { font-weight: 800; }
 .pot .aroma { display: flex; justify-content: center; gap: 8px; margin-top: 6px; font-size: 13px; color: var(--muted); flex-wrap: wrap; }
 .pot .aroma .sus { color: var(--purple); font-weight: 700; }
 .pot .aroma .hot { color: var(--accent2); font-weight: 700; }
 .pot .tag { position: absolute; top: 6px; right: 8px; font-size: 11px; background: var(--bg); border-radius: 6px; padding: 1px 6px; color: var(--muted); }
-.pot .steam { position: absolute; top: -4px; left: 50%; transform: translateX(-50%); font-size: 16px; animation: steam 2s infinite; opacity: .7; }
-@keyframes steam { 50% { transform: translate(-50%, -6px); opacity: .2; } }
 
 .secret {
   background: #2a2140; border: 1px solid #4b3b70; border-radius: 12px; padding: 10px 12px; margin: 12px 0; font-size: 14px;
@@ -217,3 +215,24 @@ h3 { margin: 14px 0 8px; font-size: 15px; color: var(--muted); font-weight: 700;
 body.chat-open .stage { padding-bottom: 340px; }
 .actions .hint { flex: 1; margin: 0; align-self: center; }
 .actions .btn { min-width: 96px; }
+
+/* ---------- 일러스트 ---------- */
+.art { display: block; width: 100%; height: 100%; overflow: visible; }
+.art .wisp { animation: wisp 2.2s ease-in-out infinite; transform-box: fill-box; transform-origin: bottom; }
+@keyframes wisp { 0%, 100% { opacity: .9; transform: translateY(0) scaleY(1); } 50% { opacity: .35; transform: translateY(-3px) scaleY(1.12); } }
+.ic { display: inline-block; width: 1.5em; height: 1.5em; vertical-align: -0.45em; margin-right: 2px; }
+.av { display: inline-block; width: 22px; height: 22px; flex: 0 0 22px; }
+.who-row { display: inline-flex; align-items: center; gap: 6px; }
+.big-art { display: block; width: 84px; height: 72px; margin: 0 auto 6px; }
+.notice.ghost-note { display: flex; gap: 10px; align-items: center; color: var(--text); }
+.notice.ghost-note .art { width: 44px; height: 44px; flex: 0 0 44px; }
+.my-score { display: inline-flex; align-items: center; gap: 2px; }
+.reveal-pot .rp-head { align-items: center; justify-content: flex-start; gap: 10px; }
+.reveal-pot .rp-pot { display: inline-block; width: 56px; height: 46px; }
+.reveal-pot .rp-cards { display: flex; flex-wrap: wrap; gap: 6px; letter-spacing: 0; font-size: inherit; }
+.reveal-pot .rp-cards .tok {
+  width: 46px; height: 46px; padding: 4px; border-radius: 10px; border: 1.5px solid var(--line);
+  background: linear-gradient(160deg, var(--c1), var(--c2));
+}
+.card-table .ic { width: 1.7em; height: 1.7em; }
+.pchip .av { width: 20px; height: 20px; flex-basis: 20px; }

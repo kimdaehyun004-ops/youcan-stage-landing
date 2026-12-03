@@ -4,10 +4,11 @@
   const G = window.HansutgalGame;
   const { Host, Client } = window.HansutgalNet;
   const CARDS = G.CARDS;
+  const ART = window.HansutgalArt;
 
   const $ = sel => document.querySelector(sel);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const card = t => `${CARDS[t].emoji} ${CARDS[t].name}`;
+  const card = t => `${ART.icon(t)}${CARDS[t].name}`;
 
   const PHASES = {
     lobby: '🏠 대기실', cook: '👩‍🍳 몰래 요리', bid: '💰 시식권 경매', taste: '🥄 시식',
@@ -239,7 +240,7 @@
     if (!v) return;
     $('#phase-label').textContent = PHASES[v.phase] || v.phase;
     $('#round-label').textContent = v.round && v.phase !== 'end' ? `${v.round} / ${v.rounds} 라운드` : (app.code && v.phase === 'lobby' ? `방 ${app.code}` : '');
-    $('#my-score').textContent = v.me ? (v.me.ghost ? '👻 ' : '') + v.me.score + '점' : '';
+    $('#my-score').innerHTML = v.me ? (v.me.ghost ? `<span class="ic">${ART.ghost()}</span>` : '') + v.me.score + '점' : '';
     renderPlayers(v);
     renderChat(v);
     const stage = $('#stage');
@@ -247,6 +248,15 @@
     stage.innerHTML = fn ? fn(v) : '';
     updateTimer();
   }
+
+  function avatar(p) {
+    if (!p) return '';
+    if (p.bot) return `<span class="av">${ART.bot()}</span>`;
+    if (p.ghost) return `<span class="av">${ART.ghost()}</span>`;
+    const i = app.view.players.findIndex(x => x.id === p.id);
+    return `<span class="av">${ART.chef(ART.CHEF_COLORS[i % ART.CHEF_COLORS.length])}</span>`;
+  }
+  const bigArt = html => `<span class="big-art">${html}</span>`;
 
   function nameOf(id) {
     const p = app.view.players.find(x => x.id === id);
@@ -257,8 +267,7 @@
     $('#players').innerHTML = v.players.map(p => {
       const cls = ['pchip', p.id === app.pid ? 'me' : '', p.ghost ? 'ghost' : '', p.connected ? '' : 'off'].join(' ');
       const st = p.done === true ? '<span class="ok">✓</span>' : p.done === false ? '<span class="wait">…</span>' : '';
-      const icon = p.bot ? '🤖' : p.ghost ? '👻' : p.host ? '👑' : '';
-      return `<div class="${cls}">${icon}${esc(p.name)} <span class="sc">${p.score}</span>${st}${p.connected ? '' : '📵'}</div>`;
+      return `<div class="${cls}">${avatar(p)}${p.host ? '👑' : ''}${esc(p.name)} <span class="sc">${p.score}</span>${st}${p.connected ? '' : '📵'}</div>`;
     }).join('');
   }
 
@@ -285,8 +294,9 @@
         ? `<div class="aroma"><span>재료 ${pt.count}</span><span class="sus">🟣 ${pt.suspicious}</span>${pt.chili ? '<span class="hot">🔥 매운 김</span>' : ''}</div>`
         : (pt.count != null ? `<div class="aroma"><span>재료 ${pt.count}</span></div>` : '<div class="aroma"><span>뚜껑 닫힘</span></div>');
       const extra = opts.extra ? opts.extra(i) : '';
-      return `<div class="${cls}" data-pot="${i}">${pt.chili ? '<span class="steam">♨️</span>' : ''}
-        <div class="pe">🍲</div><div class="pn">${i + 1}번 냄비</div>${aroma}
+      const art = ART.pot({ suspicious: pt.suspicious || 0, chili: !!pt.chili, steam: pt.count != null && pt.count > 0 });
+      return `<div class="${cls}" data-pot="${i}">
+        <div class="pe">${art}</div><div class="pn">${i + 1}번 냄비</div>${aroma}
         ${tasters.length ? `<div class="aroma"><span>🥄 ${tasters.map(esc).join(', ')} 시식</span></div>` : ''}${extra}</div>`;
     }).join('')}</div>`;
   }
@@ -304,7 +314,7 @@
   function renderLobby(v) {
     const isHost = app.mode !== 'client';
     const shareUrl = location.origin + withParams({ room: app.code });
-    const list = v.players.map(p => `<div class="row"><span>${p.bot ? '🤖' : p.host ? '👑' : '🙂'} ${esc(p.name)}${p.id === app.pid ? ' (나)' : ''}</span>
+    const list = v.players.map(p => `<div class="row"><span class="who-row">${avatar(p)}${p.host ? '👑 ' : ''}${esc(p.name)}${p.id === app.pid ? ' (나)' : ''}</span>
       ${isHost && p.id !== app.pid ? `<button class="x" data-kick="${esc(p.id)}" aria-label="내보내기">✕</button>` : ''}</div>`).join('');
     const codeBox = app.mode === 'local'
       ? `<div class="lobby-code"><div>🤖 혼자 연습 모드</div><div class="hint">봇들과 한 판 해 보세요. 친구와 하려면 홈에서 "방 만들기"를 누르세요.</div></div>`
@@ -316,7 +326,7 @@
         ? `<div class="actions"><button class="btn" id="btn-addbot" ${v.players.length >= 8 ? 'disabled' : ''}>🤖 봇 추가</button>
            <button class="btn primary" id="btn-start" ${v.players.length < 3 ? 'disabled' : ''}>게임 시작</button></div>
            ${v.players.length < 3 ? '<p class="hint" style="text-align:center">최소 3명이 필요해요. 사람이 부족하면 봇을 넣어 보세요.</p>' : ''}`
-        : '<div class="waiting"><span class="big-em">⏳</span>방장이 게임을 시작하길 기다리는 중…</div>'}
+        : '<div class="waiting">${bigArt(ART.logo())}방장이 게임을 시작하길 기다리는 중…</div>'}
       <div class="actions"><button class="btn ghost" id="btn-rules2">📖 규칙</button><button class="btn ghost" id="btn-leave">나가기</button></div>`;
   }
 
@@ -324,13 +334,13 @@
     const me = v.me;
     const left = me.cooksNeeded - me.plays.length;
     if (left <= 0) {
-      return `<div class="waiting"><span class="big-em">🤫</span>재료를 넣었어요! 다른 셰프들을 기다리는 중…</div>${secretHtml(v)}${potsHtml(v, { clickable: false })}`;
+      return `<div class="waiting">${bigArt(ART.pot({ steam: true }))}재료를 넣었어요! 다른 셰프들을 기다리는 중…</div>${secretHtml(v)}${potsHtml(v, { clickable: false })}`;
     }
     const hand = me.hand.map((t, i) => t
-      ? `<div class="card ${app.selCard === i ? 'sel' : ''}" data-card="${i}"><span class="em">${CARDS[t].emoji}</span><span class="nm">${CARDS[t].name}</span></div>`
-      : '<div class="card used"><span class="em">·</span><span class="nm">사용함</span></div>').join('');
+      ? `<div class="card ${app.selCard === i ? 'sel' : ''}" data-card="${i}" style="--c1:${ART.CARD_BG[t][0]};--c2:${ART.CARD_BG[t][1]}"><span class="em">${ART.item(t)}</span><span class="nm">${CARDS[t].name}</span></div>`
+      : '<div class="card used"><span class="em"></span><span class="nm">사용함</span></div>').join('');
     const desc = app.selCard != null && me.hand[app.selCard] ? CARDS[me.hand[app.selCard]].desc : '카드를 먼저 고르세요';
-    return `${me.ghost ? '<div class="notice">👻 유령 셰프예요. 먹을 수는 없지만 재료를 <b>2장</b> 넣을 수 있어요. 내가 넣은 독을 누가 먹으면 점수를 얻고 부활해요!</div>' : ''}
+    return `${me.ghost ? '<div class="notice ghost-note">${ART.ghost()}<span>유령 셰프예요. 먹을 수는 없지만 재료를 <b>2장</b> 넣을 수 있어요. 내가 넣은 독을 누가 먹으면 점수를 얻고 부활해요!</span></div>' : ''}
       <p class="hint"><b>① 카드</b>를 고르고 <b>② 냄비</b>를 탭해서 몰래 넣으세요${left > 1 ? ` (${left}장 남음)` : ''}. 냄비마다 시스템 재료가 1장씩 숨어 있어요.</p>
       <div class="hand">${hand}</div><p class="card-desc">${esc(desc)}</p>
       <h3>냄비</h3>${potsHtml(v, { clickable: app.selCard != null })}${secretHtml(v)}`;
@@ -375,7 +385,7 @@
 
   function renderSpoon(v) {
     const me = v.me;
-    if (me && me.ghost) return `<div class="waiting"><span class="big-em">👻</span>유령 셰프는 먹을 수 없어요. 누가 내 독을 먹을지 지켜보세요…</div>${secretHtml(v)}${potsHtml(v, { clickable: false })}`;
+    if (me && me.ghost) return `<div class="waiting">${bigArt(ART.ghost())}유령 셰프는 먹을 수 없어요. 누가 내 독을 먹을지 지켜보세요…</div>${secretHtml(v)}${potsHtml(v, { clickable: false })}`;
     return `<p class="hint">🍽️ <b>먹을 냄비</b>를 탭하세요. 진미는 같이 먹은 사람끼리 <b>나누고</b>, 독은 <b>각자 전부</b> 맞아요.</p>
       ${potsHtml(v, { clickable: me && me.spoon == null, chosen: me ? me.spoon : null })}
       ${me && me.spoon != null ? `<div class="waiting"><span class="big-em">🥄</span>${me.spoon + 1}번 냄비에 숟가락을 놓았어요. 두근두근…</div>` : ''}${secretHtml(v)}`;
@@ -385,7 +395,8 @@
     const r = v.lastResult;
     if (!r) return '';
     const pots = r.pots.map((p, k) => {
-      const cards = p.cards.map((t, j) => `<span style="animation-delay:${k * 0.6 + j * 0.18}s" title="${CARDS[t].name}">${CARDS[t].emoji}</span>`).join('');
+      const cards = p.cards.map((t, j) => `<span class="tok" style="animation-delay:${k * 0.6 + j * 0.18}s;--c1:${ART.CARD_BG[t][0]};--c2:${ART.CARD_BG[t][1]}" title="${CARDS[t].name}">${ART.item(t)}</span>`).join('');
+      const soup = p.effectivePoison ? 'bad' : p.positive > 0 ? 'good' : 'empty';
       const calc = [];
       if (p.positive > 0) calc.push(`진미 ${p.positive}점${p.mult > 1 ? ' (🌶️×2)' : ''}`);
       else calc.push('진미 없음');
@@ -394,7 +405,7 @@
       if (p.neutralized) calc.push(`🌿 해독 ${p.neutralized}개`);
       const rewards = Object.entries(p.rewards || {});
       return `<div class="reveal-pot" style="animation-delay:${k * 0.6}s">
-        <div class="rp-head"><span>🍲 ${p.pot + 1}번 냄비</span></div>
+        <div class="rp-head"><span class="rp-pot">${ART.pot({ open: true, soup })}</span><span>${p.pot + 1}번 냄비</span></div>
         <div class="rp-cards">${cards}</div>
         <div class="rp-calc">${calc.join(' · ')}</div>
         <div class="rp-eaters">${p.eaters.length ? '🥄 ' + p.eaters.map(id => esc(nameOf(id))).join(', ') : '아무도 안 먹음'}</div>
@@ -404,8 +415,8 @@
     const deltas = r.changes.map(c => {
       const d = c.after - c.before;
       const cls = d > 0 ? 'up' : d < 0 ? 'down' : 'zero';
-      const tag = c.becameGhost ? ' 👻' : c.revived ? ' ✨부활' : '';
-      return `<span>${esc(nameOf(c.id))}${tag}</span><span class="${cls}">${d > 0 ? '+' : ''}${d}</span><span>${c.after}점</span>`;
+      const tag = c.becameGhost ? ' → 유령' : c.revived ? ' ✨부활' : '';
+      return `<span class="who-row">${avatar(app.view.players.find(x => x.id === c.id))}${esc(nameOf(c.id))}${tag}</span><span class="${cls}">${d > 0 ? '+' : ''}${d}</span><span>${c.after}점</span>`;
     }).join('');
     const sec = ms => (ms == null ? '-' : (ms / 1000).toFixed(1) + '초');
     const times = r.times.map(t => `<tr><td>${esc(nameOf(t.id))}</td><td>${sec(t.cook)}</td><td>${sec(t.spoon)}</td></tr>`).join('');
@@ -420,9 +431,9 @@
     const f = v.final;
     if (!f) return '';
     const medal = ['🥇', '🥈', '🥉'];
-    const rank = f.ranking.map((r, i) => `<div class="row"><span class="pos">${medal[i] || i + 1}</span><span class="rn">${esc(r.name)}${r.id === app.pid ? ' (나)' : ''}</span><span class="rs">${r.score}점</span></div>`).join('');
+    const rank = f.ranking.map((r, i) => `<div class="row"><span class="pos">${medal[i] || i + 1}</span><span class="rn who-row">${avatar(v.players.find(x => x.id === r.id))}${esc(r.name)}${r.id === app.pid ? ' (나)' : ''}</span><span class="rs">${r.score}점</span></div>`).join('');
     const titles = f.titles.map(t => `<div class="t">${t.emoji} <b>${t.title}</b>${esc(nameOf(t.id))}<br><span class="public-info">${esc(t.detail)}</span></div>`).join('');
-    const hist = f.history.map(h => `<details><summary>${h.round}라운드</summary>${h.pots.map((p, i) => `<div class="hp"><b>${i + 1}번 냄비</b> — ${p.cards.map(c => `${CARDS[c.type].emoji}<span class="who">(${c.owner ? esc(nameOf(c.owner)) : '셰프'})</span>`).join(' ')}<br><span class="who">먹은 사람: ${p.eaters.length ? p.eaters.map(id => esc(nameOf(id))).join(', ') : '없음'}</span></div>`).join('')}${h.tasters.length ? `<div class="hp who">🥄 시식: ${h.tasters.map(t => `${esc(nameOf(t.id))}→${t.pot + 1}번`).join(', ')}</div>` : ''}</details>`).join('');
+    const hist = f.history.map(h => `<details><summary>${h.round}라운드</summary>${h.pots.map((p, i) => `<div class="hp"><b>${i + 1}번 냄비</b> — ${p.cards.map(c => `${ART.icon(c.type)}<span class="who">(${c.owner ? esc(nameOf(c.owner)) : '셰프'})</span>`).join(' ')}<br><span class="who">먹은 사람: ${p.eaters.length ? p.eaters.map(id => esc(nameOf(id))).join(', ') : '없음'}</span></div>`).join('')}${h.tasters.length ? `<div class="hp who">🥄 시식: ${h.tasters.map(t => `${esc(nameOf(t.id))}→${t.pot + 1}번`).join(', ')}</div>` : ''}</details>`).join('');
     const isHost = app.mode !== 'client';
     return `<h3>순위</h3><div class="rank">${rank}</div>
       <h3>칭호</h3><div class="titles">${titles}</div>
@@ -514,6 +525,10 @@
   $('#code-input').addEventListener('keydown', e => { if (e.key === 'Enter') join($('#code-input').value); });
   $('#btn-rules').addEventListener('click', () => ($('#rules-modal').hidden = false));
   $('#rules-close').addEventListener('click', () => ($('#rules-modal').hidden = true));
+
+  // 일러스트 채우기
+  $('#logo').innerHTML = ART.logo();
+  document.querySelectorAll('[data-art]').forEach(el => (el.innerHTML = ART.icon(el.dataset.art)));
 
   // 초기값: 저장된 닉네임, 초대 링크의 방 코드
   $('#name-input').value = localStorage.getItem('hsg-name') || '';

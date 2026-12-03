@@ -12,7 +12,7 @@
   <!-- 홈 -->
   <section id="screen-home" class="screen active">
     <div class="home-wrap">
-      <div class="logo">🥄</div>
+      <div class="logo" id="logo"></div>
       <h1>한 숟갈</h1>
       <p class="tagline">다 같이 몰래 요리하고, 먹을 냄비를 골라라.<br>누군가는 독을 넣었다.</p>
 
@@ -85,12 +85,12 @@
         <li><b>🔔 공개</b> — 진미 점수는 먹은 사람끼리 <b>나눠요</b>. 맹독 피해는 먹은 사람 <b>각자 전부</b> 받아요.</li>
       </ol>
       <table class="card-table">
-        <tr><td>🍖 진미</td><td>냄비 +2</td></tr>
-        <tr><td>🦞 특급 진미</td><td>냄비 +4</td></tr>
-        <tr><td>☠️ 맹독</td><td>먹은 사람 각자 −5 · 넣은 사람은 먹은 다른 사람 1명당 +2</td></tr>
-        <tr><td>🌶️ 불고추</td><td>냄비 점수 ×2 (독 피해도 ×2)</td></tr>
-        <tr><td>🌿 해독초</td><td>맹독 1개 무효</td></tr>
-        <tr><td>🧂 수상한 향신료</td><td>효과 없음. 독과 같은 수상한 향</td></tr>
+        <tr><td><span data-art="meat"></span>진미</td><td>냄비 +2</td></tr>
+        <tr><td><span data-art="lobster"></span>특급 진미</td><td>냄비 +4</td></tr>
+        <tr><td><span data-art="poison"></span>맹독</td><td>먹은 사람 각자 −5 · 넣은 사람은 먹은 다른 사람 1명당 +2</td></tr>
+        <tr><td><span data-art="chili"></span>불고추</td><td>냄비 점수 ×2 (독 피해도 ×2)</td></tr>
+        <tr><td><span data-art="herb"></span>해독초</td><td>맹독 1개 무효</td></tr>
+        <tr><td><span data-art="spice"></span>수상한 향신료</td><td>효과 없음. 독과 같은 수상한 향</td></tr>
       </table>
       <p class="small-note">시작 점수 10점 · 5라운드 · 0점이 되면 <b>👻유령 셰프</b>가 되어 먹지는 못하고 재료를 2장씩 넣어요. 유령이 넣은 독을 누가 먹으면 점수를 얻어 부활해요.</p>
       <button id="rules-close" class="btn primary">알겠어요</button>
@@ -100,6 +100,7 @@
   <div id="toast" class="toast" hidden></div>
 
   <script src="vendor/peerjs.min.js"></script>
+  <script src="art.js"></script>
   <script src="game.js"></script>
   <script src="net.js"></script>
   <script src="app.js"></script>

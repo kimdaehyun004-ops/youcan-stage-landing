@@ -10,6 +10,7 @@
 | `net.js` | P2P 네트워크 (PeerJS/WebRTC). 방장 기기 = 서버 |
 | `app.js` | 화면 렌더링과 조작 |
 | `index.html`, `style.css` | 모바일 우선 UI |
+| `art.js` | 일러스트 세트 (재료 카드, 냄비, 로고, 셰프·유령·봇 캐릭터). 인라인 SVG라 이미지 파일 없음 |
 | `vendor/peerjs.min.js` | PeerJS 1.5.5 (MIT), CDN 없이 동작하도록 포함 |
 | `test/sim.test.js` | 규칙 엔진 테스트 |
 

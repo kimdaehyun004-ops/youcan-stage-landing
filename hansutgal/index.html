@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1b1410">
+  <meta name="robots" content="noindex">
+  <title>한 숟갈 — 수상한 만찬 (프로토타입)</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- 홈 -->
+  <section id="screen-home" class="screen active">
+    <div class="home-wrap">
+      <div class="logo">🥄</div>
+      <h1>한 숟갈</h1>
+      <p class="tagline">다 같이 몰래 요리하고, 먹을 냄비를 골라라.<br>누군가는 독을 넣었다.</p>
+
+      <label class="field">
+        <span>닉네임</span>
+        <input id="name-input" maxlength="10" placeholder="예: 철수" autocomplete="nickname">
+      </label>
+
+      <button id="btn-create" class="btn primary big">🍲 방 만들기</button>
+
+      <div class="join-row">
+        <input id="code-input" maxlength="4" placeholder="방 코드" autocapitalize="characters" autocomplete="off">
+        <button id="btn-join" class="btn">참가</button>
+      </div>
+
+      <button id="btn-local" class="btn ghost">🤖 봇이랑 혼자 연습하기</button>
+      <button id="btn-rules" class="btn link">📖 규칙 보기</button>
+
+      <p id="home-error" class="error" hidden></p>
+      <p class="proto-note">프로토타입 버전 · 방장 기기가 서버 역할을 해요. 방장이 나가면 게임이 끝나요.</p>
+    </div>
+  </section>
+
+  <!-- 게임 -->
+  <section id="screen-game" class="screen">
+    <header class="topbar">
+      <div class="topbar-row">
+        <div id="phase-label" class="phase-label">대기실</div>
+        <div id="round-label" class="round-label"></div>
+        <div id="my-score" class="my-score"></div>
+        <span id="timer-text" class="timer-text"></span>
+      </div>
+      <div class="timer"><div id="timer-bar" class="timer-bar"></div></div>
+    </header>
+
+    <div id="conn-banner" class="conn-banner" hidden></div>
+
+    <div id="players" class="players"></div>
+
+    <main id="stage" class="stage"></main>
+
+    <section id="chat" class="chat collapsed">
+      <button id="chat-toggle" class="chat-toggle">💬 채팅 <span id="chat-badge" class="badge" hidden></span></button>
+      <div class="chat-body">
+        <div id="chat-log" class="chat-log"></div>
+        <div class="quick">
+          <button data-q="난 진미 넣었어">난 진미 넣었어</button>
+          <button data-q="거기 독 있어!">거기 독 있어!</button>
+          <button data-q="나 믿어">나 믿어</button>
+          <button data-q="거짓말하지 마 ㅋㅋ">거짓말 ㄴㄴ</button>
+        </div>
+        <form id="chat-form" class="chat-form">
+          <input id="chat-input" maxlength="80" placeholder="거짓말도 OK" autocomplete="off">
+          <button class="btn small">전송</button>
+        </form>
+      </div>
+    </section>
+  </section>
+
+  <!-- 규칙 -->
+  <div id="rules-modal" class="modal" hidden>
+    <div class="modal-card">
+      <h2>📖 한 숟갈 규칙</h2>
+      <ol class="rules">
+        <li><b>👩‍🍳 몰래 요리</b> — 재료 카드 4장 중 1장을 원하는 냄비에 몰래 넣어요. 냄비마다 시스템이 넣은 재료도 1장씩 숨어 있어요.</li>
+        <li><b>👃 향 공개</b> — 냄비마다 재료 수, 🟣수상한 향(맹독+수상한 향신료) 개수, 🔥매운 김(불고추) 여부만 보여요.</li>
+        <li><b>💰 시식권 경매</b> — 점수를 걸어요. 가장 많이 건 사람(6명 이상이면 2명)이 냄비 하나의 재료 1장을 몰래 봐요. 동점이면 아무도 못 봐요. 누가 어느 냄비를 시식했는지는 다 공개돼요.</li>
+        <li><b>💬 수다 타임</b> — 자유롭게 대화해요. 거짓말 OK!</li>
+        <li><b>🍽️ 숟가락 놓기</b> — 먹을 냄비를 동시에 몰래 골라요. 자기가 재료를 넣은 냄비도 OK.</li>
+        <li><b>🔔 공개</b> — 진미 점수는 먹은 사람끼리 <b>나눠요</b>. 맹독 피해는 먹은 사람 <b>각자 전부</b> 받아요.</li>
+      </ol>
+      <table class="card-table">
+        <tr><td>🍖 진미</td><td>냄비 +2</td></tr>
+        <tr><td>🦞 특급 진미</td><td>냄비 +4</td></tr>
+        <tr><td>☠️ 맹독</td><td>먹은 사람 각자 −5 · 넣은 사람은 먹은 다른 사람 1명당 +2</td></tr>
+        <tr><td>🌶️ 불고추</td><td>냄비 점수 ×2 (독 피해도 ×2)</td></tr>
+        <tr><td>🌿 해독초</td><td>맹독 1개 무효</td></tr>
+        <tr><td>🧂 수상한 향신료</td><td>효과 없음. 독과 같은 수상한 향</td></tr>
+      </table>
+      <p class="small-note">시작 점수 10점 · 5라운드 · 0점이 되면 <b>👻유령 셰프</b>가 되어 먹지는 못하고 재료를 2장씩 넣어요. 유령이 넣은 독을 누가 먹으면 점수를 얻어 부활해요.</p>
+      <button id="rules-close" class="btn primary">알겠어요</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="vendor/peerjs.min.js"></script>
+  <script src="game.js"></script>
+  <script src="net.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

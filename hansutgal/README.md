@@ -2,6 +2,10 @@
 
 심리전 + 베팅 파티 게임. 각자 폰 브라우저로 접속해 3~8명이 함께 플레이합니다 (앱 설치 없음).
 
+**플레이 주소:** https://hansutgal-game.netlify.app (Netlify 프로젝트 `hansutgal-game`)
+
+재배포: 이 폴더의 게임 파일(`index.html style.css app.js game.js net.js art.js vendor/`)만 Netlify에 올리면 됩니다. 빌드 과정은 없습니다.
+
 ## 구조
 
 | 파일 | 역할 |

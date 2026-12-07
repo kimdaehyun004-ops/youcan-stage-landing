@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>유캔 프리젠터 — 발표 화면</title>
+<meta name="theme-color" content="#0A0910">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="css/presenter.css">
 </head>
 <body class="viewer">
@@ -25,7 +27,8 @@
     <video id="vVideo" muted playsinline hidden></video>
   </div>
 
-  <div class="logo"><img src="../assets/logo.png" alt=""></div>
+  <!-- 로고는 사이트에 따라 없을 수 있다. 없으면 조용히 숨긴다. -->
+  <div class="logo"><img src="../assets/logo.png" alt="" onerror="this.parentNode.style.display='none'"></div>
 
   <!-- 오버레이: 전부 발표 내용 위에 얹힌다 -->
   <div class="pacing" id="pacing" hidden><i></i></div>
@@ -54,5 +57,10 @@
 </div>
 
 <script type="module" src="js/viewer.js"></script>
+<script>
+  if ('serviceWorker' in navigator && window.isSecureContext) {
+    window.addEventListener('load', () => { navigator.serviceWorker.register('./sw.js').catch(() => {}); });
+  }
+</script>
 </body>
 </html>

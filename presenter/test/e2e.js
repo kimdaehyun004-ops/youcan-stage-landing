@@ -210,6 +210,90 @@ const DECK = path.join(DIR, 'demo.pdf');
   await control.screenshot({ path: path.join(DIR, 'shot-control.png'), fullPage: true });
 
   ok('콘솔 에러 없음', errors.length === 0, errors.slice(0, 5).join(' | '));
+
+  /* ================= 어떤 PC에서도: 설치형 앱 + 오프라인 ================= */
+
+  // 1) manifest 가 실제로 유효한 JSON 인지
+  const mf = await control.evaluate(async () => {
+    const link = document.querySelector('link[rel="manifest"]');
+    if (!link) return { err: 'manifest 링크 없음' };
+    const r = await fetch(link.href);
+    if (!r.ok) return { err: 'HTTP ' + r.status };
+    try {
+      const j = await r.json();
+      return { name: j.name, display: j.display, start: j.start_url, icons: (j.icons || []).length };
+    } catch (e) { return { err: 'JSON 파싱 실패' }; }
+  });
+  ok('PWA manifest 유효', !mf.err && mf.display === 'standalone' && mf.icons > 0,
+    mf.err || `${mf.name} / ${mf.display} / 아이콘 ${mf.icons}개`);
+
+  // 2) 서비스 워커가 등록되고 페이지를 제어하는지
+  const swState = await control.evaluate(async () => {
+    if (!('serviceWorker' in navigator)) return { err: '미지원' };
+    const reg = await navigator.serviceWorker.ready;
+    return { scope: reg.scope, active: !!reg.active, controlled: !!navigator.serviceWorker.controller };
+  });
+  ok('서비스 워커 활성', !swState.err && swState.active, swState.err || swState.scope);
+
+  // 3) 앱 파일 저장이 끝났다고 콘솔이 알려주는지
+  let cached = '';
+  try {
+    await control.waitForFunction(
+      () => /준비 완료/.test(document.getElementById('bgOffline').textContent),
+      null, { timeout: 40000 });
+    cached = (await control.textContent('#bgOffline')).trim();
+  } catch (_) {
+    cached = (await control.textContent('#bgOffline')).trim();
+  }
+  ok('오프라인 준비 완료 표시', /준비 완료/.test(cached), cached);
+
+  // 4) pdf.js 엔진이 정말 캐시에 들어갔는지 (행사장에서 PDF 열려면 필수)
+  const engine = await control.evaluate(async () => {
+    const names = await caches.keys();
+    const key = names.find((n) => n.startsWith('youcan-presenter-'));
+    if (!key) return { err: '캐시 없음' };
+    const c = await caches.open(key);
+    const want = ['./vendor/pdfjs/build/pdf.min.mjs', './vendor/pdfjs/build/pdf.worker.min.mjs',
+      './css/presenter.css', './js/control.js', './screen.html'];
+    const hit = await Promise.all(want.map((u) => c.match(new URL(u, location.href))));
+    return { key, have: hit.filter(Boolean).length, want: want.length };
+  });
+  ok('pdf.js 엔진·앱 파일 캐시됨', !engine.err && engine.have === engine.want,
+    engine.err || `${engine.have}/${engine.want}`);
+
+  // 5) 진짜 오프라인에서 열리는지 — 네트워크를 끊고 새 창으로 접속
+  await ctx.setOffline(true);
+  const offErr = [];
+  const offPage = await ctx.newPage();
+  offPage.on('pageerror', (e) => offErr.push(e.message));
+  let offCtl = { err: 'open 실패' };
+  try {
+    await offPage.goto(BASE + '/index.html', { waitUntil: 'load', timeout: 20000 });
+    offCtl = await offPage.evaluate(() => ({
+      title: document.title,
+      styled: getComputedStyle(document.body).backgroundColor,
+      hasBtn: !!document.getElementById('btnOpenAll'),
+    }));
+  } catch (e) { offCtl = { err: e.message.split('\n')[0] }; }
+  ok('인터넷 끊긴 상태에서 컨트롤 콘솔 열림',
+    !offCtl.err && offCtl.hasBtn && offCtl.styled !== 'rgba(0, 0, 0, 0)',
+    offCtl.err || `${offCtl.title} / 배경 ${offCtl.styled}`);
+
+  let offScr = { err: 'open 실패' };
+  const offPage2 = await ctx.newPage();
+  try {
+    await offPage2.goto(BASE + '/screen.html?role=stage', { waitUntil: 'load', timeout: 20000 });
+    offScr = await offPage2.evaluate(() => ({
+      canvas: !!document.getElementById('vCanvas'),
+      styled: getComputedStyle(document.body).backgroundColor,
+    }));
+  } catch (e) { offScr = { err: e.message.split('\n')[0] }; }
+  ok('인터넷 끊긴 상태에서 발표 화면 열림',
+    !offScr.err && offScr.canvas && offScr.styled !== 'rgba(0, 0, 0, 0)',
+    offScr.err || `배경 ${offScr.styled}`);
+  ok('오프라인 페이지 스크립트 오류 없음', offErr.length === 0, offErr.slice(0, 3).join(' | '));
+
+  await ctx.setOffline(false);
   await browser.close();
   console.log(log.join('\n'));
   console.log('\n' + log.filter((l) => l.startsWith('FAIL')).length + ' FAIL / ' + log.filter((l) => l.startsWith('PASS')).length + ' PASS');

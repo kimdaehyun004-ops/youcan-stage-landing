@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>유캔 프리젠터 — 컨트롤 콘솔</title>
+<meta name="theme-color" content="#0A0910">
+<meta name="description" content="PPT·PDF 멀티 모니터 송출 + 타이머 컨트롤 콘솔. 설치 없이 브라우저에서 바로.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="css/presenter.css">
 </head>
 <body class="control">
@@ -14,7 +18,9 @@
   <span class="badge" id="bgScreens">화면</span>
   <span class="badge" id="bgAudience">관객 화면</span>
   <span class="badge" id="bgStage">연사 화면</span>
+  <span class="badge" id="bgOffline">오프라인</span>
   <div class="spacer"></div>
+  <button class="btn" id="btnInstall" hidden title="이 PC에 앱처럼 설치합니다. 설치 후에는 인터넷 없이도 열립니다.">앱으로 설치</button>
   <div class="clock" id="clock">--:--:--</div>
 </div>
 
@@ -250,5 +256,11 @@
 </main>
 
 <script type="module" src="js/control.js"></script>
+<script>
+  /* 앱 파일을 브라우저에 저장해 둔다 → 두 번째 방문부터 오프라인에서도 열리고, 설치형 앱으로도 쓸 수 있다 */
+  if ('serviceWorker' in navigator && window.isSecureContext) {
+    window.addEventListener('load', () => { navigator.serviceWorker.register('./sw.js').catch(() => {}); });
+  }
+</script>
 </body>
 </html>

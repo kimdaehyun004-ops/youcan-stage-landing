@@ -1,0 +1,16 @@
+{
+  "name": "유캔 프리젠터",
+  "short_name": "프리젠터",
+  "description": "PPT·PDF 멀티 모니터 송출 + 타이머 컨트롤 콘솔",
+  "lang": "ko",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#0A0910",
+  "theme_color": "#0A0910",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ]
+}

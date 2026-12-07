@@ -619,3 +619,67 @@ setInterval(() => publish(), 2000); // 느린 하트비트: 늦게 연결된 창
 syncUi();
 tick();
 console.info('[유캔 프리젠터] 컨트롤 콘솔 준비. 보안 컨텍스트:', window.isSecureContext);
+
+/* ---------------- 오프라인 준비 상태 ----------------
+ * 서비스 워커가 앱 파일을 다 받아뒀는지 배지로 보여준다.
+ * "준비 완료" 가 뜨면 행사장에서 인터넷이 끊겨도 열린다.
+ */
+(function offlineBadge() {
+  const el = $('bgOffline');
+  if (!el) return;
+
+  if (!('serviceWorker' in navigator) || !window.isSecureContext) {
+    badge(el, '', '오프라인 –');
+    return;
+  }
+
+  let done = false;
+  let timer = 0;
+
+  navigator.serviceWorker.addEventListener('message', (e) => {
+    const d = e.data;
+    if (!d || d.type !== 'ycp-cache-status') return;
+    // 로고 등 사이트 구성에 따라 없을 수 있는 파일 1~2개는 빼고 판단한다
+    done = d.have >= d.total - 2;
+    badge(el, done ? 'on' : 'warn',
+      done ? '오프라인 준비 완료' : `오프라인 준비 ${d.have}/${d.total}`);
+    if (done && timer) { clearInterval(timer); timer = 0; }
+  });
+
+  function ask() {
+    const sw = navigator.serviceWorker.controller;
+    if (!sw) { badge(el, 'warn', '오프라인 준비 중'); return; }
+    try { sw.postMessage({ type: 'ycp-cache-status' }); } catch (_) {}
+  }
+
+  badge(el, 'warn', '오프라인 준비 중');
+  navigator.serviceWorker.ready.then(ask).catch(() => {});
+  timer = setInterval(ask, 4000);
+})();
+
+/* ---------------- 앱으로 설치 (PWA) ----------------
+ * 크롬/엣지가 설치 가능하다고 판단하면 상단에 버튼이 나타난다.
+ * 설치하면 주소창 없는 창으로 뜨고, 바탕화면 아이콘이 생긴다.
+ */
+(function installButton() {
+  const btn = $('btnInstall');
+  if (!btn) return;
+  let evt = null;
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    evt = e;
+    btn.hidden = false;
+  });
+
+  btn.addEventListener('click', async () => {
+    if (!evt) { btn.hidden = true; return; }
+    btn.disabled = true;
+    try { await evt.prompt(); await evt.userChoice; } catch (_) {}
+    evt = null;
+    btn.hidden = true;
+    btn.disabled = false;
+  });
+
+  window.addEventListener('appinstalled', () => { evt = null; btn.hidden = true; });
+})();

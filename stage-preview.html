@@ -73,6 +73,9 @@
           <button data-view="side">측면</button>
         </div>
         <div class="sp-group">
+          <button id="sp-render" class="sp-render-btn" title="그림자·조명을 넣은 고화질 PNG로 저장">📸 렌더 PNG</button>
+          <button id="sp-rotate" title="무대를 중심으로 천천히 돌려보기">🔄 돌려보기</button>
+          <button id="sp-quality" title="가벼운 보기 — 눌러서 고화질(그림자·조명)">⚡ 가볍게</button>
           <button id="sp-night" title="낮/밤 전환">🌙 밤</button>
           <button id="sp-labels" title="품목 이름표 표시">🏷 이름표</button>
           <button id="sp-snap" class="on" title="0.5m 격자에 맞추기">⌗ 스냅</button>
@@ -87,6 +90,7 @@
 
       <div class="sp-selbar" id="sp-selbar" hidden>
         <span class="sp-selname" id="sp-selname"></span>
+        <button data-act="desel" class="sp-desel" title="선택 해제 (Esc)">✕</button>
         <button data-act="rotl" title="왼쪽으로 15° 회전 (Q)">⟲</button>
         <button data-act="rotr" title="오른쪽으로 15° 회전 (E)">⟳</button>
         <button data-act="dup" title="복제 (Ctrl+D)">복제</button>
@@ -101,7 +105,8 @@
 
       <div class="sp-mobile-tabs">
         <button data-open="sp-left">＋ 품목</button>
-        <button data-open="sp-right">⚙ 설정·목록</button>
+        <button data-render class="sp-tab-render">📸 렌더</button>
+        <button data-open="sp-right">⚙ 설정</button>
       </div>
     </section>
 
@@ -128,7 +133,7 @@
       </section>
 
       <section class="sp-sec sp-actions">
-        <button id="sp-shot">📷 이미지 저장</button>
+        <button id="sp-shot">📸 PNG 렌더·저장</button>
         <button id="sp-share">🔗 공유 링크 복사</button>
         <button id="sp-clear" class="ghost">전체 비우기</button>
         <button id="sp-quote" class="primary">이 구성으로 견적 문의 →</button>
@@ -137,6 +142,29 @@
     </aside>
 
     <div class="sp-toast" id="sp-toast"></div>
+
+    <div class="sp-modal" id="sp-render-modal" hidden>
+      <div class="sp-modal-card" role="dialog" aria-label="PNG 렌더">
+        <h3>📸 PNG 렌더</h3>
+        <p class="sp-note" style="margin:0 0 12px">지금 보이는 시점 그대로, 그림자와 조명을 넣어 고화질 이미지로 만듭니다.</p>
+        <div class="sp-render-opts">
+          <label><input type="radio" name="rsize" value="fhd" checked> 가로 16:9 · FHD 1920×1080 (제안서·PPT)</label>
+          <label><input type="radio" name="rsize" value="4k"> 가로 16:9 · 4K 3840×2160 (인쇄·대형 화면)</label>
+          <label><input type="radio" name="rsize" value="square"> 정사각 2048 (SNS·카톡)</label>
+          <label><input type="radio" name="rsize" value="story"> 세로 1080×1920 (스토리)</label>
+          <label><input type="radio" name="rsize" value="screen"> 지금 화면 비율 그대로</label>
+          <label class="wm"><input type="checkbox" id="sp-wm" checked> 유캔스테이지 로고 넣기</label>
+        </div>
+        <div class="sp-render-preview" id="sp-render-preview"></div>
+        <p class="sp-note" id="sp-render-msg"></p>
+        <div class="sp-modal-btns">
+          <button id="sp-render-go" class="primary">렌더하기</button>
+          <a id="sp-render-dl" class="dl" hidden>PNG 저장</a>
+          <button id="sp-render-share" hidden>공유</button>
+          <button id="sp-render-close" class="ghost">닫기</button>
+        </div>
+      </div>
+    </div>
   </main>
 </div>
 

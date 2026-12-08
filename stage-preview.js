@@ -710,15 +710,22 @@ const state = { venue: { ...TEMPLATES[1].venue }, items: [] };
 let uid = 1;
 let selectedId = null;
 let snap = true, showLabels = false;
+let quality = 'lite'; // lite(기본·가벼움) | hq(실시간 고화질) | render(PNG 렌더 중)
+let spotLimit = MAX_SPOTS;
+let dirty = 2; // 다시 그려야 할 프레임 수
 const undoStack = [], future = [];
 
 /* ------------------------------------------------------------------ */
 /* Three.js 기본                                                       */
 /* ------------------------------------------------------------------ */
 const wrap = $('#sp-canvas-wrap');
-const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: false });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-renderer.shadowMap.enabled = true;
+// 휴대폰·태블릿(터치 위주) 감지 → 더 가볍게
+const IS_MOBILE = window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 900;
+const DPR = window.devicePixelRatio || 1;
+const LITE_PR = Math.min(DPR, IS_MOBILE ? 1.25 : 1.5);
+const renderer = new THREE.WebGLRenderer({ antialias: !IS_MOBILE, powerPreference: IS_MOBILE ? 'low-power' : 'high-performance' });
+renderer.setPixelRatio(LITE_PR);
+renderer.shadowMap.enabled = false; // 기본은 가벼운 모드: 그림자는 렌더(PNG) 때만
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -830,10 +837,11 @@ function applyLighting() {
   meshes.forEach((obj) => {
     const u = obj.userData;
     if (u.beam) u.beam.visible = night;
-    if (u.spot) { u.spot.visible = night && spots < MAX_SPOTS; if (u.spot.visible) spots++; }
+    if (u.spot) { u.spot.visible = night && quality !== 'lite' && spots < spotLimit; if (u.spot.visible) spots++; }
     if (u.lens) u.lens.emissiveIntensity = night ? 3 : 0.2;
     if (u.emissive) u.emissive.emissiveIntensity = night ? 1.0 : 1.25;
   });
+  invalidate();
   $('#sp-night').textContent = night ? '☀ 낮' : '🌙 밤';
   $('#sp-night').classList.toggle('on', night);
 }
@@ -931,6 +939,9 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
   downPos = { x: e.clientX, y: e.clientY };
   const id = pickItem();
   if (id) {
+    autoRotate(false);
+    // 터치에서는 한 번 눌러 선택 → 다시 눌러 끌기 (화면을 돌리다 품목이 밀리는 것 방지)
+    if (e.pointerType !== 'mouse' && selectedId !== id) { select(id); toast('선택됨 — 다시 눌러 끌면 이동합니다'); return; }
     const item = getItem(id);
     select(id);
     const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -item.y);
@@ -978,6 +989,9 @@ controls.maxPolarAngle = Math.PI * 0.495;
 controls.minDistance = 2;
 controls.maxDistance = 160;
 controls.target.set(0, 1.5, -4);
+controls.addEventListener('change', () => invalidate());
+controls.addEventListener('start', () => autoRotate(false));
+controls.autoRotateSpeed = 1.6;
 
 function select(id) {
   selectedId = id;
@@ -1254,6 +1268,7 @@ $('#sp-selbar').addEventListener('click', (e) => {
   if (a === 'rotr') rotate(selectedId, 15);
   if (a === 'dup') duplicate(selectedId);
   if (a === 'del') removeItem(selectedId);
+  if (a === 'desel') select(null);
 });
 
 window.addEventListener('keydown', (e) => {
@@ -1277,14 +1292,149 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'Escape') select(null);
 });
 
-$('#sp-shot').addEventListener('click', () => {
+/* ------------------------------------------------------------------ */
+/* 화질 모드 · 자동 회전 · PNG 렌더                                      */
+/* ------------------------------------------------------------------ */
+function refreshMaterials() {
+  scene.traverse((o) => { (Array.isArray(o.material) ? o.material : o.material ? [o.material] : []).forEach((m) => { m.needsUpdate = true; }); });
+}
+function setQuality(q) {
+  quality = q;
+  const hq = q !== 'lite';
+  renderer.shadowMap.enabled = hq;
+  renderer.setPixelRatio(hq ? Math.min(DPR, 2) : LITE_PR);
+  refreshMaterials(); applyLighting(); resize();
+  const b = $('#sp-quality');
+  b.textContent = hq ? '✨ 고화질' : '⚡ 가볍게';
+  b.classList.toggle('on', hq);
+  b.title = hq ? '고화질 실시간 보기(그림자·조명) — 눌러서 가볍게' : '가벼운 보기 — 눌러서 고화질(그림자·조명)';
+}
+$('#sp-quality').addEventListener('click', () => {
+  setQuality(quality === 'lite' ? 'hq' : 'lite');
+  toast(quality === 'lite' ? '가벼운 모드: 부드럽게 돌려보기' : '고화질 모드: 그림자·조명 표시 (기기에 따라 느릴 수 있음)');
+});
+
+function autoRotate(on) {
+  if (controls.autoRotate === on) return;
+  controls.autoRotate = on;
+  $('#sp-rotate').classList.toggle('on', on);
+  if (on) {
+    // 무대 중심을 기준으로 돌기
+    const s = stageCenter();
+    flyTo(camera.position.clone(), V(s.x, Math.max(1.5, s.h + 1), s.z * 0.6), 500);
+  }
+  invalidate();
+}
+$('#sp-rotate').addEventListener('click', () => autoRotate(!controls.autoRotate));
+
+const logoImg = new Image();
+logoImg.src = '/assets/logo.png';
+const RENDER_SIZES = {
+  fhd: () => [1920, 1080],
+  '4k': () => [3840, 2160],
+  screen: () => fitAspect(1920),
+  square: () => [2048, 2048],
+  story: () => [1080, 1920],
+};
+function fitAspect(longEdge) {
+  const a = camera.aspect;
+  return a >= 1 ? [longEdge, Math.round(longEdge / a)] : [Math.round(longEdge * a), longEdge];
+}
+let lastRender = null;
+
+async function renderPNG(sizeKey, watermark) {
+  let [w, h] = RENDER_SIZES[sizeKey]();
+  const maxSide = Math.min(renderer.capabilities.maxTextureSize, IS_MOBILE ? 4096 : 8192);
+  // 휴대폰은 안티에일리어싱을 끄고 2배로 그린 뒤 줄여서 계단 현상을 없앤다
+  let ss = IS_MOBILE ? 2 : 1;
+  while (Math.max(w, h) * ss > maxSide && ss > 1) ss -= 0.5;
+  if (Math.max(w, h) * ss > maxSide) { const k = maxSide / Math.max(w, h); w = Math.floor(w * k); h = Math.floor(h * k); }
+  const rw = Math.round(w * ss), rh = Math.round(h * ss);
+
+  const prev = { q: quality, fov: camera.fov, aspect: camera.aspect, sel: selBox.visible, limit: spotLimit };
+  // 화면과 비율이 달라도 좌우 시야는 유지
+  const hfov = 2 * Math.atan(Math.tan((camera.fov * DEG) / 2) * camera.aspect);
+  const newAspect = rw / rh;
+  camera.fov = Math.min(80, (2 * Math.atan(Math.tan(hfov / 2) / newAspect)) / DEG);
+  spotLimit = 16;
+  sun.shadow.mapSize.set(4096, 4096); sun.shadow.map?.dispose(); sun.shadow.map = null;
+  quality = 'render';
+  renderer.shadowMap.enabled = true; refreshMaterials(); applyLighting();
   selBox.visible = false;
+  renderer.setPixelRatio(1);
+  renderer.setSize(rw, rh, false);
+  camera.aspect = newAspect; camera.updateProjectionMatrix();
   renderer.render(scene, camera);
-  const url = renderer.domElement.toDataURL('image/png');
-  updateSelBox();
-  const a = document.createElement('a');
-  a.href = url; a.download = `유캔스테이지_무대프리뷰_${new Date().toISOString().slice(0, 10)}.png`; a.click();
-  toast('이미지를 저장했습니다');
+
+  const out = document.createElement('canvas');
+  out.width = w; out.height = h;
+  const g = out.getContext('2d');
+  g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+  g.drawImage(renderer.domElement, 0, 0, rw, rh, 0, 0, w, h);
+
+  // 원래 상태로 복구
+  sun.shadow.mapSize.set(2048, 2048); sun.shadow.map?.dispose(); sun.shadow.map = null;
+  spotLimit = prev.limit;
+  camera.fov = prev.fov; camera.aspect = prev.aspect; camera.updateProjectionMatrix();
+  setQuality(prev.q);
+  selBox.visible = prev.sel;
+
+  if (watermark) {
+    const lh = Math.round(h * 0.07);
+    const pad = Math.round(h * 0.03);
+    if (logoImg.complete && logoImg.naturalWidth) {
+      const lw = (logoImg.naturalWidth / logoImg.naturalHeight) * lh;
+      g.globalAlpha = 0.92; g.drawImage(logoImg, w - lw - pad, h - lh - pad, lw, lh); g.globalAlpha = 1;
+    }
+    g.font = `600 ${Math.round(h * 0.018)}px Pretendard, sans-serif`;
+    g.fillStyle = 'rgba(255,255,255,.75)'; g.textAlign = 'left'; g.textBaseline = 'bottom';
+    g.shadowColor = 'rgba(0,0,0,.6)'; g.shadowBlur = 6;
+    g.fillText('유캔스테이지 3D 무대 프리뷰 · 배치 참고용 이미지', pad, h - pad);
+    g.shadowBlur = 0;
+  }
+  const blob = await new Promise((r) => out.toBlob(r, 'image/png'));
+  return { blob, w, h };
+}
+
+const rModal = $('#sp-render-modal');
+function openRender() {
+  closePanels();
+  rModal.hidden = false;
+  $('#sp-render-msg').textContent = IS_MOBILE ? '휴대폰은 FHD를 권장합니다. 4K는 기기에 따라 오래 걸릴 수 있습니다.' : '';
+}
+function closeRender() { rModal.hidden = true; }
+$('#sp-shot').addEventListener('click', openRender);
+$('#sp-render').addEventListener('click', openRender);
+document.querySelectorAll('[data-render]').forEach((b) => b.addEventListener('click', openRender));
+$('#sp-render-close').addEventListener('click', closeRender);
+rModal.addEventListener('click', (e) => { if (e.target === rModal) closeRender(); });
+$('#sp-render-go').addEventListener('click', async () => {
+  const go = $('#sp-render-go');
+  const sizeKey = rModal.querySelector('input[name=rsize]:checked').value;
+  go.disabled = true; go.textContent = '렌더링 중…';
+  $('#sp-render-msg').textContent = '그림자와 조명을 계산하고 있습니다.';
+  await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 40))); // 안내 문구가 먼저 보이도록
+  try {
+    const { blob, w, h } = await renderPNG(sizeKey, $('#sp-wm').checked);
+    if (lastRender) URL.revokeObjectURL(lastRender.url);
+    const name = `유캔스테이지_무대프리뷰_${new Date().toISOString().slice(0, 10)}_${w}x${h}.png`;
+    lastRender = { url: URL.createObjectURL(blob), blob, name };
+    $('#sp-render-preview').innerHTML = `<img src="${lastRender.url}" alt="렌더 결과">`;
+    const dl = $('#sp-render-dl'); dl.href = lastRender.url; dl.download = name; dl.hidden = false;
+    const file = new File([blob], name, { type: 'image/png' });
+    $('#sp-render-share').hidden = !(navigator.canShare && navigator.canShare({ files: [file] }));
+    $('#sp-render-msg').textContent = `${w}×${h} PNG 완성` + (IS_MOBILE ? ' · 이미지를 길게 눌러 사진에 저장할 수도 있습니다.' : '');
+  } catch (err) {
+    console.error(err);
+    $('#sp-render-msg').textContent = '렌더에 실패했습니다. 더 작은 크기(FHD)로 다시 시도해 주세요.';
+  } finally {
+    go.disabled = false; go.textContent = '다시 렌더';
+    invalidate();
+  }
+});
+$('#sp-render-share').addEventListener('click', async () => {
+  if (!lastRender) return;
+  try { await navigator.share({ files: [new File([lastRender.blob], lastRender.name, { type: 'image/png' })], title: '무대 프리뷰' }); } catch (_) { /* 사용자가 취소 */ }
 });
 $('#sp-share').addEventListener('click', async () => {
   const link = await shareLink();
@@ -1321,18 +1471,30 @@ function resize() {
   if (!w || !h) return;
   renderer.setSize(w, h, false);
   camera.aspect = w / h; camera.updateProjectionMatrix();
+  invalidate();
 }
 new ResizeObserver(resize).observe(wrap);
 
+// 화면이 바뀔 때만 다시 그린다(가만히 있을 때는 GPU·배터리를 쓰지 않음)
+function invalidate() { dirty = 2; }
+['pointerdown', 'pointerup', 'keydown', 'input', 'change', 'click'].forEach((ev) => document.addEventListener(ev, invalidate, { capture: true, passive: true }));
+renderer.domElement.addEventListener('pointermove', invalidate, { passive: true });
+renderer.domElement.addEventListener('wheel', invalidate, { passive: true });
+
 function tick(now) {
+  let changed = false;
   if (fly) {
     const t = Math.min(1, (now - fly.start) / fly.ms), k = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
     camera.position.lerpVectors(fly.p0, fly.p1, k);
     controls.target.lerpVectors(fly.t0, fly.t1, k);
     if (t >= 1) fly = null;
+    changed = true;
   }
-  controls.update();
-  renderer.render(scene, camera);
+  if (controls.update()) changed = true;
+  if (changed || dirty > 0) {
+    renderer.render(scene, camera);
+    if (dirty > 0) dirty--;
+  }
   requestAnimationFrame(tick);
 }
 
@@ -1353,10 +1515,11 @@ async function init() {
   if (!loaded) loadTemplate('festival');
   else { commit(); setView('persp'); }
   $('#sp-loading').remove();
+  if (IS_MOBILE) $('#sp-help').classList.add('hidden');
   resize();
   requestAnimationFrame(tick);
 }
 init();
 
 // 디버그·테스트용
-window.__stagePreview = { state, addItem, loadTemplate, setView, serialize, select, camera, THREE };
+window.__stagePreview = { state, addItem, loadTemplate, setView, serialize, select, camera, THREE, renderPNG, setQuality, get quality() { return quality; } };

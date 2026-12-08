@@ -5,6 +5,16 @@
   const status = document.getElementById('contact-status');
   const submitBtn = form.querySelector('.contact-submit');
 
+  // 3D 무대 프리뷰에서 "이 구성으로 견적 문의"로 넘어온 경우 요청 내용을 미리 채운다
+  try {
+    const preset = sessionStorage.getItem('youcan-stage-preview-inquiry');
+    if (preset) {
+      sessionStorage.removeItem('youcan-stage-preview-inquiry');
+      const msg = form.querySelector('textarea[name="message"]');
+      if (msg) { msg.value = preset; msg.rows = 8; }
+    }
+  } catch (_) { /* sessionStorage 사용 불가 */ }
+
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     status.textContent = '';

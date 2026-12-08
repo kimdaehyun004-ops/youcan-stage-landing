@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>3D 무대 프리뷰 | 유캔스테이지</title>
+<meta name="description" content="무대·트러스·LED·음향·조명·객석을 배치해 행사장을 3D로 미리 보는 유캔스테이지 무대 프리뷰.">
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/stage-preview.css">
+<script type="importmap">
+{ "imports": { "three": "/vendor/three/three.module.min.js", "three/addons/": "/vendor/three/" } }
+</script>
+</head>
+<body class="sp-body">
+<div class="page sp-page">
+
+  <header class="site-header scrolled">
+    <div class="header-inner">
+      <a href="/" class="logo-link">
+        <img src="/assets/logo.png" alt="유캔스테이지">
+      </a>
+
+      <button class="menu-btn" aria-label="메뉴 열기">
+        <span></span><span></span><span></span>
+      </button>
+
+      <nav class="desktop-nav">
+        <a href="/about.html" class="nav-link">회사소개</a>
+        <a href="/rental-products.html" class="nav-link">렌탈상품</a>
+        <a href="/system-items.html" class="nav-link">시스템품목</a>
+        <a href="/gallery.html" class="nav-link">행사갤러리</a>
+        <a href="/stage-preview.html" class="nav-link active">3D 무대 프리뷰</a>
+        <a href="/#contact" class="cta-btn">무료 견적 문의</a>
+      </nav>
+    </div>
+
+    <nav class="mobile-nav">
+      <a href="/about.html" class="nav-link">회사소개</a>
+      <a href="/rental-products.html" class="nav-link">렌탈상품</a>
+      <a href="/system-items.html" class="nav-link">시스템품목</a>
+      <a href="/gallery.html" class="nav-link">행사갤러리</a>
+      <a href="/stage-preview.html" class="nav-link active">3D 무대 프리뷰</a>
+      <a href="/#contact" class="cta-btn">무료 견적 문의</a>
+    </nav>
+  </header>
+
+  <main class="sp-app" id="sp-app">
+
+    <!-- 좌측: 템플릿 + 품목 팔레트 -->
+    <aside class="sp-panel sp-left" id="sp-left">
+      <div class="sp-panel-head">
+        <p class="eyebrow">STAGE PREVIEW</p>
+        <button class="sp-close" data-close="sp-left" aria-label="닫기">✕</button>
+      </div>
+      <section class="sp-sec">
+        <h2>빠른 시작 템플릿</h2>
+        <div class="sp-templates" id="sp-templates"></div>
+      </section>
+      <section class="sp-sec">
+        <h2>품목 추가 <span class="sp-hint">클릭하면 행사장 중앙에 놓입니다</span></h2>
+        <div id="sp-palette"></div>
+      </section>
+    </aside>
+
+    <!-- 가운데: 3D 뷰 -->
+    <section class="sp-stage" id="sp-stage">
+      <div class="sp-toolbar">
+        <div class="sp-group" id="sp-views">
+          <button data-view="persp" class="on">3/4 뷰</button>
+          <button data-view="audience">관객 시점</button>
+          <button data-view="stage">무대 시점</button>
+          <button data-view="top">탑뷰(평면)</button>
+          <button data-view="side">측면</button>
+        </div>
+        <div class="sp-group">
+          <button id="sp-night" title="낮/밤 전환">🌙 밤</button>
+          <button id="sp-labels" title="품목 이름표 표시">🏷 이름표</button>
+          <button id="sp-snap" class="on" title="0.5m 격자에 맞추기">⌗ 스냅</button>
+          <button id="sp-undo" title="실행 취소 (Ctrl+Z)">↶</button>
+          <button id="sp-redo" title="다시 실행 (Ctrl+Shift+Z)">↷</button>
+        </div>
+      </div>
+
+      <div class="sp-canvas-wrap" id="sp-canvas-wrap">
+        <div class="sp-loading" id="sp-loading">3D 행사장을 준비하는 중…</div>
+      </div>
+
+      <div class="sp-selbar" id="sp-selbar" hidden>
+        <span class="sp-selname" id="sp-selname"></span>
+        <button data-act="rotl" title="왼쪽으로 15° 회전 (Q)">⟲</button>
+        <button data-act="rotr" title="오른쪽으로 15° 회전 (E)">⟳</button>
+        <button data-act="dup" title="복제 (Ctrl+D)">복제</button>
+        <button data-act="del" class="danger" title="삭제 (Delete)">삭제</button>
+      </div>
+
+      <div class="sp-help" id="sp-help">
+        <b>조작</b> 드래그: 회전 · 우클릭/두 손가락: 이동 · 휠/핀치: 확대<br>
+        품목을 잡고 끌면 위치 이동 · Q/E 회전 · Delete 삭제
+        <button id="sp-help-x" aria-label="도움말 닫기">✕</button>
+      </div>
+
+      <div class="sp-mobile-tabs">
+        <button data-open="sp-left">＋ 품목</button>
+        <button data-open="sp-right">⚙ 설정·목록</button>
+      </div>
+    </section>
+
+    <!-- 우측: 속성 / 행사장 / 구성 목록 -->
+    <aside class="sp-panel sp-right" id="sp-right">
+      <div class="sp-panel-head">
+        <p class="eyebrow">SETTINGS</p>
+        <button class="sp-close" data-close="sp-right" aria-label="닫기">✕</button>
+      </div>
+
+      <section class="sp-sec" id="sp-props-sec">
+        <h2>선택한 품목</h2>
+        <div id="sp-props"><p class="sp-empty">3D 화면에서 품목을 클릭하면<br>크기·색상·문구를 바꿀 수 있습니다.</p></div>
+      </section>
+
+      <section class="sp-sec">
+        <h2>행사장</h2>
+        <div id="sp-venue"></div>
+      </section>
+
+      <section class="sp-sec">
+        <h2>구성 목록 <span class="sp-hint" id="sp-count"></span></h2>
+        <ul class="sp-list" id="sp-list"></ul>
+      </section>
+
+      <section class="sp-sec sp-actions">
+        <button id="sp-shot">📷 이미지 저장</button>
+        <button id="sp-share">🔗 공유 링크 복사</button>
+        <button id="sp-clear" class="ghost">전체 비우기</button>
+        <button id="sp-quote" class="primary">이 구성으로 견적 문의 →</button>
+        <p class="sp-note">미리보기는 배치·규모 확인용 참고 이미지이며, 실제 시공은 현장 실측 후 확정됩니다.</p>
+      </section>
+    </aside>
+
+    <div class="sp-toast" id="sp-toast"></div>
+  </main>
+</div>
+
+<script src="/nav.js"></script>
+<script type="module" src="/stage-preview.js"></script>
+</body>
+</html>

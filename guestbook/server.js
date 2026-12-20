@@ -8,6 +8,7 @@
 // 태블릿:   http://<이 컴퓨터 IP>:3000/pad
 // LED 화면: http://<이 컴퓨터 IP>:3000/display
 // 관리자:   http://<이 컴퓨터 IP>:3000/admin
+// QR 안내:  http://<이 컴퓨터 IP>:3000/qr   (휴대폰으로 찍어서 작성)
 
 'use strict';
 
@@ -119,7 +120,27 @@ function lanAddresses() {
   return out;
 }
 
+// 공유기 대역(192.168.x → 10.x → 172.16~31.x) 주소를 우선
+function primaryAddress() {
+  const ips = lanAddresses();
+  const rank = (ip) => (ip.startsWith('192.168.') ? 0 : ip.startsWith('10.') ? 1 : /^172\.(1[6-9]|2\d|3[01])\./.test(ip) ? 2 : 3);
+  return ips.sort((a, b) => rank(a) - rank(b))[0] || 'localhost';
+}
+
 const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+// ---------- 행사 설정 (Wi-Fi 정보 · 행사명) ----------
+const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
+const SECURITY = ['WPA', 'WEP', 'nopass'];
+let settings = {
+  ssid: process.env.WIFI_SSID || '',
+  password: process.env.WIFI_PASS || '',
+  security: 'WPA',
+  title: '',
+  host: '', // QR에 넣을 주소를 직접 지정할 때 (예: 192.168.0.10:3000)
+};
+try { Object.assign(settings, JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'))); } catch (_) {}
+function cleanStr(v, max) { return typeof v === 'string' ? v.replace(/[\u0000-\u001f]/g, '').slice(0, max) : ''; }
 
 // ---------- 라우팅 ----------
 const server = http.createServer(async (req, res) => {
@@ -132,6 +153,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && p === '/pad') return serveFile(res, path.join(PUBLIC_DIR, 'pad.html'));
     if (req.method === 'GET' && p === '/display') return serveFile(res, path.join(PUBLIC_DIR, 'display.html'));
     if (req.method === 'GET' && p === '/admin') return serveFile(res, path.join(PUBLIC_DIR, 'admin.html'));
+    if (req.method === 'GET' && p === '/qr') return serveFile(res, path.join(PUBLIC_DIR, 'qr.html'));
 
     // 서명 이미지
     if (req.method === 'GET' && p.startsWith('/sig/')) {
@@ -222,7 +244,30 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && p === '/api/info') {
-      return send(res, 200, { addresses: lanAddresses(), port: PORT, count: entries.length, pin: !!ADMIN_PIN });
+      const primary = primaryAddress();
+      return send(res, 200, {
+        addresses: lanAddresses(), primary, port: PORT, count: entries.length, pin: !!ADMIN_PIN,
+        padUrl: `http://${settings.host || primary + ':' + PORT}/pad`,
+      });
+    }
+
+    // 행사 설정 조회/변경 (QR 화면에서 사용)
+    if (req.method === 'GET' && p === '/api/settings') {
+      return send(res, 200, settings);
+    }
+    if (req.method === 'POST' && p === '/api/settings') {
+      if (!isAdmin(req, url)) return send(res, 401, { error: 'PIN이 필요합니다' });
+      const body = JSON.parse((await readBody(req)) || '{}');
+      settings = {
+        ssid: cleanStr(body.ssid, 64),
+        password: cleanStr(body.password, 64),
+        security: SECURITY.includes(body.security) ? body.security : 'WPA',
+        title: cleanStr(body.title, 80),
+        host: cleanStr(body.host, 100).replace(/^https?:\/\//, '').replace(/\/.*$/, ''),
+      };
+      fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 1));
+      broadcast('settings', settings);
+      return send(res, 200, settings);
     }
 
     // 정적 파일 (public 폴더)
@@ -251,6 +296,7 @@ server.listen(PORT, '0.0.0.0', () => {
     console.log(` 태블릿(작성):  http://${ip}:${PORT}/pad`);
     console.log(` LED(송출):     http://${ip}:${PORT}/display`);
     console.log(` 관리자:        http://${ip}:${PORT}/admin`);
+    console.log(` QR 안내화면:   http://${ip}:${PORT}/qr`);
     console.log('');
   }
   console.log(` 저장 위치: ${SIG_DIR}`);

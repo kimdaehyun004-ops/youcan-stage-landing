@@ -22,6 +22,13 @@
   .thumb img { max-width: 100%; max-height: 100%; }
   .meta { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; font-size: 12px; color: #888; gap: 6px; }
   .meta button { padding: 5px 9px; font-size: 12px; }
+  details.settings { margin: 0 20px; border-bottom: 1px solid #1a1a24; padding: 12px 0; }
+  details.settings summary { cursor: pointer; font-weight: 600; color: #ffd98a; }
+  .form { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px 14px; margin-top: 12px; max-width: 980px; }
+  .form label { display: flex; flex-direction: column; gap: 5px; font-size: 13px; color: #aaa; }
+  .form input, .form select { background: #161622; border: 1px solid #333; color: #eee; border-radius: 8px; padding: 9px 10px; font: inherit; font-size: 14px; }
+  .form .row { grid-column: 1 / -1; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 13px; color: #999; }
+  .form a { color: #9cc9ff; }
 </style>
 </head>
 <body>
@@ -33,6 +40,23 @@
   <button id="reload">LED 전체 다시 불러오기</button>
 </header>
 <div class="links" id="links"></div>
+<details class="settings" id="settingsBox">
+  <summary>📱 QR 안내 · 행사장 Wi-Fi 설정</summary>
+  <form class="form" id="settingsForm" autocomplete="off">
+    <label>행사장 Wi-Fi 이름 (SSID)<input name="ssid" placeholder="예: iptime_wedding"></label>
+    <label>Wi-Fi 비밀번호<input name="password" placeholder="없으면 비워두기"></label>
+    <label>보안 방식<select name="security"><option value="WPA">WPA/WPA2/WPA3 (대부분)</option><option value="WEP">WEP</option><option value="nopass">비밀번호 없음</option></select></label>
+    <label>행사명 (QR 화면 제목)<input name="title" placeholder="예: 결혼을 축하합니다"></label>
+    <label>QR 주소 직접 지정 (보통 비워두기)<input name="host" placeholder="예: 192.168.0.10:3000"></label>
+    <div class="row">
+      <button type="submit">저장</button>
+      <span id="saved"></span>
+      <span style="flex:1"></span>
+      <a href="/qr" target="_blank">QR 안내 화면 열기 ↗</a>
+      <a href="/display?qr=1" target="_blank">LED 화면 + 모서리 QR ↗</a>
+    </div>
+  </form>
+</details>
 <div class="grid" id="grid"></div>
 <script>
 (() => {
@@ -82,6 +106,19 @@
   const es = new EventSource('/api/events');
   es.addEventListener('signature', ev => { grid.prepend(card(JSON.parse(ev.data), true)); updateCount(); });
   es.addEventListener('remove', ev => { const { id } = JSON.parse(ev.data); grid.querySelector(`[data-id="${CSS.escape(id)}"]`)?.remove(); updateCount(); });
+
+  // ---- 행사 설정 ----
+  const form = document.getElementById('settingsForm');
+  fetch('/api/settings').then(r => r.json()).then(st => {
+    for (const k of ['ssid', 'password', 'security', 'title', 'host']) form.elements[k].value = st[k] || (k === 'security' ? 'WPA' : '');
+    if (!st.ssid) document.getElementById('settingsBox').open = true;
+  });
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const body = Object.fromEntries(new FormData(form));
+    const r = await call('/api/settings', { method: 'POST', body: JSON.stringify(body) });
+    if (r.ok) { const el = document.getElementById('saved'); el.textContent = '✓ 저장됨 — QR 화면에 바로 반영됩니다'; setTimeout(() => el.textContent = '', 3000); }
+  };
 
   document.getElementById('clear').onclick = () => call('/api/control', { method: 'POST', body: JSON.stringify({ action: 'clear-screen' }) });
   document.getElementById('reload').onclick = () => call('/api/control', { method: 'POST', body: JSON.stringify({ action: 'reload-all' }) });

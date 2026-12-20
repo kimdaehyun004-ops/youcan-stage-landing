@@ -14,18 +14,29 @@
   #title:empty { display: none; }
   #help { position: fixed; left: 16px; bottom: 16px; z-index: 3; color: #ccc; font: 13px/1.6 sans-serif; background: rgba(0,0,0,.7); padding: 10px 14px; border-radius: 10px; border: 1px solid #333; cursor: default; }
   #help.hidden { display: none; }
+  #qrbox { position: fixed; right: 2.2vh; bottom: 2.2vh; z-index: 2; display: none; gap: 1.6vh; padding: 1.6vh; border-radius: 2vh;
+    background: rgba(10,10,20,.55); border: 1px solid rgba(255,255,255,.15); backdrop-filter: blur(6px);
+    font-family: -apple-system, "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", "Malgun Gothic", sans-serif; color: #fff; text-align: center; }
+  #qrbox.on { display: flex; }
+  #qrbox .q { display: flex; flex-direction: column; gap: .8vh; align-items: center; font-size: 1.7vh; font-weight: 700; }
+  #qrbox .q > div { width: calc(var(--qrsize) * 1vh); height: calc(var(--qrsize) * 1vh); background: #fff; border-radius: 1vh; padding: .6vh; }
+  #qrbox .q span { color: rgba(255,255,255,.75); font-weight: 400; font-size: 1.4vh; max-width: calc(var(--qrsize) * 1.2vh); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #offline { position: fixed; right: 14px; bottom: 12px; width: 10px; height: 10px; border-radius: 50%; background: #f44; z-index: 3; display: none; box-shadow: 0 0 8px #f44; }
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
 <div id="title"></div>
+<div id="qrbox"></div>
 <div id="offline" title="서버 연결 끊김 — 자동 재연결 중"></div>
 <div id="help" class="hidden">
   <b>LED 송출 화면 단축키</b><br>
   F : 전체화면 &nbsp; H : 도움말 숨기기/보이기<br>
-  T : 새 글 테스트(가짜 손글씨) &nbsp; C : 화면 비우기 &nbsp; R : 전체 다시 불러오기
+  T : 새 글 테스트(가짜 손글씨) &nbsp; C : 화면 비우기 &nbsp; R : 전체 다시 불러오기<br>
+  Q : 휴대폰 참여 QR 보이기/숨기기
 </div>
+<script src="/vendor/qrcode.js"></script>
+<script src="/qr-common.js"></script>
 <script>
 (() => {
   // ================= 설정 (URL 파라미터로 변경 가능) =================
@@ -40,6 +51,8 @@
     hold: num('hold', 4.5),        // 새 글이 중앙에 크게 머무는 시간(초)
     bg: qs.get('bg') || 'aurora',  // aurora | stars | black
     title: qs.get('title') || '',
+    qr: qs.get('qr') === '1',      // 우측 하단에 '휴대폰으로 참여' QR 표시
+    qrSize: num('qrsize', 15),     // QR 한 변 크기(화면 높이의 %)
   };
   document.getElementById('title').textContent = CFG.title;
 
@@ -322,6 +335,7 @@
       const it = items.get(id);
       if (it) { it.state = 'leaving'; it.stateAt = performance.now() / 1000; }
     });
+    es.addEventListener('settings', () => renderQr());
     es.addEventListener('control', (ev) => {
       const { action, id } = JSON.parse(ev.data);
       if (action === 'clear-screen') clearScreen();
@@ -335,6 +349,23 @@
         });
       }
     });
+  }
+
+  // ================= 모서리 QR (휴대폰 참여 안내) =================
+  const qrbox = document.getElementById('qrbox');
+  qrbox.style.setProperty('--qrsize', CFG.qrSize);
+  async function renderQr() {
+    if (!CFG.qr) { qrbox.classList.remove('on'); return; }
+    try {
+      const { settings, padUrl } = await GuestbookQR.loadQrInfo();
+      const { qrSvg, wifiString } = GuestbookQR;
+      const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      let html = '';
+      if (settings.ssid) html += `<div class="q">① Wi-Fi 연결<div>${qrSvg(wifiString(settings), { margin: 1 })}</div><span>${esc(settings.ssid)}</span></div>`;
+      html += `<div class="q">${settings.ssid ? '② ' : ''}휴대폰으로 방명록<div>${qrSvg(padUrl, { margin: 1 })}</div><span>카메라로 찍어주세요</span></div>`;
+      qrbox.innerHTML = html;
+      qrbox.classList.add('on');
+    } catch (e) { setTimeout(renderQr, 3000); }
   }
 
   // ================= 키보드 =================
@@ -362,6 +393,7 @@
     if (k === 't') addItem(fakeSignature(), { featured: true });
     if (k === 'c') clearScreen();
     if (k === 'r') { items.clear(); loadAll(); }
+    if (k === 'q') { CFG.qr = !CFG.qr; renderQr(); }
   });
   // 마우스를 움직이면 잠깐 커서/도움말 표시
   let mouseTimer;
@@ -373,6 +405,7 @@
   window.addEventListener('dblclick', () => { if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {}); });
 
   resize();
+  renderQr();
   loadAll();
   connect();
   requestAnimationFrame(frame);

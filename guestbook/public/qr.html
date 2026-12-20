@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>방명록 QR 안내</title>
+<style>
+  :root { --fg: #fff; --muted: rgba(255,255,255,.62); --card: rgba(255,255,255,.06); --line: rgba(255,255,255,.14); }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    background:
+      radial-gradient(70vw 60vh at 15% 110%, rgba(90,60,255,.28), transparent 60%),
+      radial-gradient(60vw 50vh at 95% 0%, rgba(255,90,170,.22), transparent 60%),
+      #05050b;
+    color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", "Malgun Gothic", sans-serif;
+    min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 4vh 4vw; gap: 4vh; text-align: center;
+  }
+  h1 { margin: 0; font-size: clamp(30px, 6vh, 72px); font-weight: 800; letter-spacing: -0.03em;
+    background: linear-gradient(135deg, #fff4cf, #ffb38a 50%, #ff8fd0); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .lead { margin: 1.2vh 0 0; font-size: clamp(16px, 2.8vh, 32px); color: var(--muted); }
+  .steps { display: flex; gap: 4vw; align-items: stretch; justify-content: center; flex-wrap: wrap; }
+  .step { background: var(--card); border: 1px solid var(--line); border-radius: 28px; padding: 3.2vh 3vw 3vh; display: flex; flex-direction: column; align-items: center; gap: 1.8vh; min-width: 260px; }
+  .num { display: inline-flex; align-items: center; gap: 12px; font-size: clamp(18px, 3.2vh, 36px); font-weight: 800; }
+  .num b { width: 1.6em; height: 1.6em; border-radius: 50%; display: grid; place-items: center; background: linear-gradient(135deg, #ffe08a, #ff6bb5); color: #1a1020; font-size: .8em; }
+  .qr { width: min(42vh, 36vw); height: min(42vh, 36vw); min-width: 200px; min-height: 200px; background: #fff; border-radius: 20px; padding: 14px; box-shadow: 0 0 60px rgba(255,190,150,.25); }
+  .single .qr { width: min(52vh, 60vw); height: min(52vh, 60vw); }
+  .cap { font-size: clamp(15px, 2.3vh, 26px); color: var(--muted); line-height: 1.5; }
+  .cap strong { color: #fff; font-weight: 700; }
+  .arrow { align-self: center; font-size: 6vh; color: rgba(255,255,255,.35); }
+  .foot { font-size: clamp(13px, 2vh, 22px); color: rgba(255,255,255,.45); }
+  .warn { background: rgba(255,200,80,.12); border: 1px solid rgba(255,200,80,.35); color: #ffe2a0; padding: 12px 18px; border-radius: 12px; font-size: 15px; }
+  .tools { position: fixed; right: 16px; top: 16px; display: flex; gap: 8px; opacity: 0; transition: opacity .3s; }
+  body.mouse .tools { opacity: 1; }
+  .tools button, .tools a { background: #1d1d2a; color: #eee; border: 1px solid #333; border-radius: 10px; padding: 8px 12px; font: inherit; font-size: 14px; cursor: pointer; text-decoration: none; }
+  .mono { font-family: ui-monospace, Menlo, Consolas, monospace; word-break: break-all; }
+
+  /* 인쇄(A4 가로) — 흰 배경 포스터 */
+  @page { size: A4 landscape; margin: 12mm; }
+  @media print {
+    body { background: #fff; color: #111; min-height: auto; padding: 0; gap: 8mm; }
+    h1 { color: #111; -webkit-text-fill-color: #111; background: none; }
+    .lead, .cap, .foot { color: #444; }
+    .cap strong { color: #111; }
+    .step { background: #fff; border: 1.5px solid #ccc; }
+    .qr { box-shadow: none; border: 1px solid #ddd; width: 70mm; height: 70mm; }
+    .single .qr { width: 110mm; height: 110mm; }
+    .arrow { color: #bbb; }
+    .tools, .warn { display: none !important; }
+  }
+</style>
+</head>
+<body>
+<div class="tools">
+  <a href="/admin">⚙ Wi-Fi 설정</a>
+  <button onclick="window.print()">🖨 인쇄</button>
+  <button onclick="document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()">⛶ 전체화면</button>
+</div>
+
+<header>
+  <h1 id="title">방명록</h1>
+  <p class="lead">휴대폰 카메라로 QR을 찍고 손글씨를 남겨주세요 · 남긴 글씨가 대형 화면에 둥둥 떠다녀요 ✨</p>
+</header>
+
+<section class="steps" id="steps"></section>
+<div class="foot" id="foot">카메라 앱으로 QR을 비춘 뒤, 화면에 뜨는 알림을 눌러주세요</div>
+<div class="warn" id="warn" hidden></div>
+
+<script src="/vendor/qrcode.js"></script>
+<script src="/qr-common.js"></script>
+<script>
+(() => {
+  const { qrSvg, wifiString, loadQrInfo } = GuestbookQR;
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  async function render() {
+    let data;
+    try { data = await loadQrInfo(); } catch (e) { setTimeout(render, 3000); return; }
+    const { settings, padUrl } = data;
+    const qs = new URLSearchParams(location.search);
+    document.getElementById('title').textContent = qs.get('title') || settings.title || '방명록';
+
+    const steps = document.getElementById('steps');
+    const warn = document.getElementById('warn');
+    const hasWifi = !!settings.ssid;
+
+    if (hasWifi) {
+      steps.className = 'steps';
+      steps.innerHTML = `
+        <div class="step">
+          <div class="num"><b>1</b> Wi-Fi 연결</div>
+          <div class="qr">${qrSvg(wifiString(settings))}</div>
+          <div class="cap">Wi-Fi <strong>${esc(settings.ssid)}</strong>${settings.password && settings.security !== 'nopass' ? `<br>비밀번호 <strong class="mono">${esc(settings.password)}</strong>` : '<br>(비밀번호 없음)'}</div>
+        </div>
+        <div class="arrow">→</div>
+        <div class="step">
+          <div class="num"><b>2</b> 방명록 쓰기</div>
+          <div class="qr">${qrSvg(padUrl)}</div>
+          <div class="cap">연결 후 이 QR을 찍어주세요<br><span class="mono">${esc(padUrl)}</span></div>
+        </div>`;
+    } else {
+      steps.className = 'steps single';
+      steps.innerHTML = `
+        <div class="step">
+          <div class="num">방명록 쓰기</div>
+          <div class="qr">${qrSvg(padUrl)}</div>
+          <div class="cap">행사장 Wi-Fi에 연결한 뒤 QR을 찍어주세요<br><span class="mono">${esc(padUrl)}</span></div>
+        </div>`;
+    }
+
+    const notes = [];
+    if (!hasWifi) notes.push('관리자 화면(/admin)에서 Wi-Fi 이름과 비밀번호를 넣으면 “Wi-Fi 자동 연결 QR”도 함께 표시됩니다.');
+    if (/localhost|127\.0\.0\.1/.test(padUrl)) notes.push('QR 주소가 localhost입니다. 공유기에 연결되어 있는지 확인하세요.');
+    warn.hidden = !notes.length;
+    warn.innerHTML = notes.map(esc).join('<br>');
+  }
+
+  render();
+  const es = new EventSource('/api/events');
+  es.addEventListener('settings', render);
+
+  let t;
+  window.addEventListener('mousemove', () => {
+    document.body.classList.add('mouse');
+    clearTimeout(t); t = setTimeout(() => document.body.classList.remove('mouse'), 2500);
+  });
+})();
+</script>
+</body>
+</html>

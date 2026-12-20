@@ -60,13 +60,28 @@
   .spacer { flex: 1; }
   .send { background: linear-gradient(135deg, #ffe08a, #ff9f6b 55%, #ff6bb5); color: #1a1020; border: 0; padding: 0 34px; font-size: 19px; box-shadow: 0 8px 30px rgba(255,150,120,0.35); }
 
+  /* 휴대폰(세로) 화면 */
+  @media (max-width: 640px) {
+    header { padding: 10px 14px 4px; }
+    .status #conn { display: none; }
+    .board-wrap { margin: 4px 10px 8px; border-radius: 18px; }
+    .toolbar { gap: 8px; padding: 0 10px 10px; }
+    .group { padding: 6px 8px; gap: 6px; }
+    #colors { flex: 1 1 100%; justify-content: space-between; }
+    .swatch { width: 32px; height: 32px; border-width: 2px; }
+    .size { width: 36px; height: 36px; }
+    .btn { height: 46px; padding: 0 14px; font-size: 15px; }
+    .spacer { display: none; }
+    .send { flex: 1 1 100%; justify-content: center; height: 54px; font-size: 18px; order: 9; }
+  }
+
   /* 전송 애니메이션 */
   .fly { position: absolute; pointer-events: none; z-index: 5; transition: transform 1.1s cubic-bezier(.5,-0.2,.3,1), opacity 1.1s ease-in, filter 1.1s; filter: drop-shadow(0 0 12px rgba(255,220,150,.9)); }
   .overlay { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; background: rgba(7,7,15,0.82); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); opacity: 0; pointer-events: none; transition: opacity .35s; text-align: center; }
   .overlay.show { opacity: 1; pointer-events: auto; }
   .overlay .big { font-size: clamp(30px, 5vw, 56px); font-weight: 800; letter-spacing: -0.03em; background: linear-gradient(135deg, #fff2c4, #ffb38a 50%, #ff8fd0); -webkit-background-clip: text; background-clip: text; color: transparent; }
   .overlay .sub { color: var(--muted); font-size: clamp(16px, 2.2vw, 22px); }
-  .toast { position: fixed; left: 50%; top: 18px; transform: translateX(-50%) translateY(-120%); background: #2a1830; border: 1px solid rgba(255,120,160,.4); color: #ffd0e0; padding: 12px 20px; border-radius: 14px; font-size: 15px; z-index: 20; transition: transform .3s; }
+  .toast { position: fixed; left: 50%; top: 18px; transform: translateX(-50%) translateY(calc(-100% - 40px)); background: #2a1830; border: 1px solid rgba(255,120,160,.4); color: #ffd0e0; padding: 12px 20px; border-radius: 14px; font-size: 15px; z-index: 20; transition: transform .3s; }
   .toast.show { transform: translateX(-50%) translateY(0); }
 </style>
 </head>

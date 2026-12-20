@@ -75,6 +75,21 @@
     .send { flex: 1 1 100%; justify-content: center; height: 54px; font-size: 18px; order: 9; }
   }
 
+  /* 미등록 기기 잠금 화면 */
+  .lock { position: fixed; inset: 0; z-index: 30; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; text-align: center;
+    background: radial-gradient(800px 500px at 50% 120%, rgba(120,90,255,.18), transparent 60%), #07070f; }
+  .lock.show { display: flex; }
+  .lock .ico { font-size: 64px; }
+  .lock h2 { margin: 0; font-size: clamp(22px, 4vw, 34px); letter-spacing: -0.02em; }
+  .lock p { margin: 0; color: var(--muted); font-size: clamp(15px, 2.2vw, 19px); line-height: 1.6; }
+  .lock .staff { margin-top: 28px; background: none; border: 0; color: rgba(255,255,255,.35); font: inherit; font-size: 14px; text-decoration: underline; cursor: pointer; }
+  .pair { display: none; flex-direction: column; gap: 12px; margin-top: 18px; width: min(360px, 90vw); }
+  .pair.show { display: flex; }
+  .pair input { user-select: text; -webkit-user-select: text; background: #12121c; border: 1px solid var(--line); color: #fff; border-radius: 14px; padding: 14px 16px; font: inherit; font-size: 18px; text-align: center; }
+  .pair input.code { font-size: 32px; letter-spacing: .35em; font-weight: 700; }
+  .pair .err { color: #ff9aac; font-size: 14px; min-height: 1.2em; }
+  .devname { color: var(--muted); }
+
   /* 전송 애니메이션 */
   .fly { position: absolute; pointer-events: none; z-index: 5; transition: transform 1.1s cubic-bezier(.5,-0.2,.3,1), opacity 1.1s ease-in, filter 1.1s; filter: drop-shadow(0 0 12px rgba(255,220,150,.9)); }
   .overlay { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; background: rgba(7,7,15,0.82); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); opacity: 0; pointer-events: none; transition: opacity .35s; text-align: center; }
@@ -109,6 +124,19 @@
 
 <div class="overlay" id="thanks"><div class="big">감사합니다!</div><div class="sub">대형 화면을 확인해 보세요 ✨</div></div>
 <div class="toast" id="toast"></div>
+<div class="lock" id="lock">
+  <div class="ico">🔒</div>
+  <h2>행사 전용 태블릿에서만 작성할 수 있어요</h2>
+  <p>현장에 설치된 방명록 태블릿을 이용해 주세요 🙂</p>
+  <button class="staff" id="staffBtn">직원용 · 이 태블릿 등록하기</button>
+  <form class="pair" id="pairForm" autocomplete="off">
+    <input class="code" name="code" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="000000" aria-label="등록 코드 6자리">
+    <input name="name" maxlength="30" placeholder="태블릿 이름 (예: 입구 왼쪽)" aria-label="태블릿 이름">
+    <button class="btn send" type="submit" style="justify-content:center">이 태블릿 등록</button>
+    <div class="err" id="pairErr"></div>
+    <p style="font-size:13px">등록 코드는 관리자 화면의 <b>“🔒 등록된 태블릿 → 새 태블릿 등록”</b>에서 받을 수 있어요</p>
+  </form>
+</div>
 
 <script>
 (() => {
@@ -297,14 +325,56 @@
     document.getElementById('qinfo').textContent = n ? `전송 대기 ${n}건` : '';
   }
 
+  // ---------- 기기 등록 (등록된 태블릿만 작성 가능) ----------
+  const TKEY = 'gb-device-token';
+  let token = localStorage.getItem(TKEY) || '';
+  const lockEl = document.getElementById('lock');
+  function setLocked(on) { lockEl.classList.toggle('show', on); }
+  async function checkDevice() {
+    const r = await fetch('/api/device', { cache: 'no-store', headers: { 'X-Device-Token': token } });
+    if (!r.ok) throw new Error('device ' + r.status);
+    const d = await r.json();
+    setLocked(!d.registered && !d.openJoin);
+    document.getElementById('conn').textContent = d.registered ? `${d.device.name} · 연결됨` : '연결됨';
+    return d;
+  }
+  document.getElementById('staffBtn').onclick = () => {
+    document.getElementById('pairForm').classList.add('show');
+    document.getElementById('staffBtn').style.display = 'none';
+    document.querySelector('#pairForm .code').focus();
+  };
+  document.getElementById('pairForm').onsubmit = async (ev) => {
+    ev.preventDefault();
+    const f = ev.target, err = document.getElementById('pairErr');
+    err.textContent = '';
+    try {
+      const r = await fetch('/api/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: f.code.value, name: f.name.value }) });
+      const d = await r.json();
+      if (!r.ok) { err.textContent = d.error || '등록에 실패했습니다'; return; }
+      token = d.token;
+      localStorage.setItem(TKEY, token);
+      const u = new URL(location.href); u.searchParams.delete('pair'); history.replaceState(null, '', u);
+      f.reset();
+      await checkDevice();
+      toast(`“${d.device.name}”(으)로 등록되었습니다 ✅`);
+      flushQueue();
+    } catch (_) { err.textContent = '서버에 연결할 수 없습니다'; }
+  };
+  // 관리자 화면의 등록 QR로 열면 코드가 미리 채워짐
+  if (qs.get('pair')) {
+    document.getElementById('staffBtn').click();
+    document.querySelector('#pairForm .code').value = qs.get('pair').replace(/\D/g, '').slice(0, 6);
+  }
+
   async function post(item) {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 8000);
     try {
       const res = await fetch('/api/signatures', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(item), signal: ctrl.signal,
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Device-Token': token }, body: JSON.stringify(item), signal: ctrl.signal,
       });
       if (!res.ok && res.status >= 500) throw new Error('server ' + res.status);
+      if (res.status === 403) { setLocked(true); return { error: 'unregistered' }; }
       if (!res.ok) return null;
       return await res.json().catch(() => ({}));
     } finally { clearTimeout(t); }
@@ -317,7 +387,9 @@
     try {
       let q = loadQ();
       while (q.length) {
-        try { await post(q[0]); } catch (_) { break; }
+        let r;
+        try { r = await post(q[0]); } catch (_) { break; }
+        if (r && r.error === 'unregistered') break; // 등록이 풀린 기기: 대기열은 보관, 다시 등록하면 전송
         q = loadQ(); q.shift(); saveQ(q);
       }
     } finally { flushing = false; }
@@ -334,6 +406,7 @@
     if (!strokes.length || sending) return;
     sending = true; updateButtons();
     const data = exportImage();
+    const saved = strokes.slice();
     const item = { image: data.image, w: data.w, h: data.h, color: data.color, clientId: Date.now().toString(36) + Math.random().toString(36).slice(2, 8) };
 
     // 글씨가 위로 날아가는 연출
@@ -353,6 +426,13 @@
 
     let result = null;
     try { result = await post(item); } catch (_) { result = null; }
+    if (result && result.error === 'unregistered') {
+      // 미등록 기기: 그린 내용을 되돌려 놓고 잠금 화면 표시
+      fly.remove();
+      strokes.push(...saved); redraw();
+      sending = false; updateButtons();
+      return;
+    }
     const pending = result && result.status === 'pending';
     document.querySelector('#thanks .sub').textContent = pending
       ? '확인 후 대형 화면에 띄워드릴게요 ✨'
@@ -376,10 +456,9 @@
   async function ping() {
     const dot = document.getElementById('dot'), conn = document.getElementById('conn');
     try {
-      const r = await fetch('/api/info', { cache: 'no-store' });
-      if (!r.ok) throw 0;
-      dot.classList.add('on'); conn.textContent = '연결됨';
-      flushQueue();
+      const d = await checkDevice();
+      dot.classList.add('on');
+      if (d.registered || d.openJoin) flushQueue();
     } catch (_) {
       dot.classList.remove('on'); conn.textContent = '연결 끊김';
     }

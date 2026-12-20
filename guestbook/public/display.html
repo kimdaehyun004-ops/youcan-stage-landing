@@ -361,6 +361,8 @@
     if (!CFG.qr) { qrbox.classList.remove('on'); return; }
     try {
       const { settings, padUrl } = await GuestbookQR.loadQrInfo();
+      // 등록된 태블릿만 참여하는 모드에서는 휴대폰 참여 QR을 띄우지 않음
+      if (!settings.openJoin) { qrbox.classList.remove('on'); return; }
       const { qrSvg, wifiString } = GuestbookQR;
       const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
       let html = '';

@@ -19,7 +19,7 @@ const os = require('os');
 const crypto = require('crypto');
 
 const PORT = Number(process.env.PORT) || 3000;
-const ADMIN_PIN = process.env.ADMIN_PIN || '';
+let ADMIN_PIN = process.env.ADMIN_PIN || ''; // 비워두면 처음 실행 때 자동 생성 (data/admin-pin.txt)
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const SIG_DIR = path.join(DATA_DIR, 'signatures');
@@ -27,6 +27,46 @@ const INDEX_FILE = path.join(DATA_DIR, 'index.json');
 const MAX_BODY = 8 * 1024 * 1024; // 8MB — 크롭된 PNG 한 장은 보통 수십 KB
 
 fs.mkdirSync(SIG_DIR, { recursive: true });
+
+// 관리자 PIN: 다른 기기(태블릿·휴대폰)에서 관리자 기능을 쓰려면 필요. 송출 노트북 자신(localhost)은 PIN 없이 사용
+const PIN_FILE = path.join(DATA_DIR, 'admin-pin.txt');
+if (!ADMIN_PIN) {
+  try { ADMIN_PIN = fs.readFileSync(PIN_FILE, 'utf8').trim(); } catch (_) {}
+  if (!/^\d{4,12}$/.test(ADMIN_PIN)) {
+    ADMIN_PIN = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+    fs.writeFileSync(PIN_FILE, ADMIN_PIN + '\n');
+  }
+}
+
+// ---------- 등록된 태블릿 ----------
+// 기기마다 무작위 토큰을 발급하고, 서버에는 토큰의 해시만 저장합니다
+const DEVICES_FILE = path.join(DATA_DIR, 'devices.json');
+let devices = [];
+try { devices = JSON.parse(fs.readFileSync(DEVICES_FILE, 'utf8')); } catch (_) { devices = []; }
+const sha = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
+let devTimer = null;
+function writeDevicesNow() {
+  clearTimeout(devTimer); devTimer = null;
+  const tmp = DEVICES_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(devices, null, 1));
+  fs.renameSync(tmp, DEVICES_FILE);
+}
+// 등록·해제·이름 변경은 즉시 저장, 접속 시각 갱신은 몰아서 저장
+function saveDevices(now) {
+  if (now) return writeDevicesNow();
+  if (!devTimer) devTimer = setTimeout(writeDevicesNow, 3000);
+}
+function deviceFrom(req) {
+  const tok = req.headers['x-device-token'];
+  if (typeof tok !== 'string' || tok.length < 20) return null;
+  const h = sha(tok);
+  return devices.find((d) => d.tokenHash === h) || null;
+}
+const publicDevice = (d) => ({ id: d.id, name: d.name, createdAt: d.createdAt, lastSeen: d.lastSeen, count: d.count || 0 });
+
+// 등록 코드: 관리자가 발급하는 6자리 1회용 코드 (10분 유효)
+const pairCodes = new Map(); // code → expiresAt
+let pairFails = [];          // 무차별 대입 방지용 실패 기록
 
 // ---------- 저장소 ----------
 let entries = [];
@@ -38,19 +78,22 @@ try {
 }
 
 let saveTimer = null;
+function writeIndexNow() {
+  clearTimeout(saveTimer); saveTimer = null;
+  const tmp = INDEX_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(entries, null, 1));
+  fs.renameSync(tmp, INDEX_FILE);
+}
 function saveIndex() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    const tmp = INDEX_FILE + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(entries, null, 1));
-    fs.renameSync(tmp, INDEX_FILE);
-  }, 50);
+  saveTimer = setTimeout(writeIndexNow, 50);
 }
 
 // status: 'approved'(송출) | 'pending'(승인 대기) | 'rejected'(거절). 예전 데이터는 status가 없으면 송출된 것으로 취급
 const statusOf = (e) => e.status || 'approved';
 function publicEntry(e) {
-  return { id: e.id, url: '/sig/' + e.file, w: e.w, h: e.h, color: e.color, createdAt: e.createdAt, status: statusOf(e) };
+  const dev = e.deviceId ? devices.find((d) => d.id === e.deviceId) : null;
+  return { id: e.id, url: '/sig/' + e.file, w: e.w, h: e.h, color: e.color, createdAt: e.createdAt, status: statusOf(e), device: dev ? dev.name : e.deviceId ? '(등록 해제된 기기)' : null };
 }
 
 // ---------- 실시간 전송 (Server-Sent Events) ----------
@@ -107,8 +150,13 @@ function serveFile(res, filePath) {
   });
 }
 
+function isLocal(req) {
+  const a = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+  // 이 노트북 자신에서 온 요청 (localhost 또는 자기 IP로 접속)
+  return a === '127.0.0.1' || a === '::1' || lanAddresses().includes(a);
+}
 function isAdmin(req, url) {
-  if (!ADMIN_PIN) return true;
+  if (isLocal(req)) return true;
   return req.headers['x-admin-pin'] === ADMIN_PIN || url.searchParams.get('pin') === ADMIN_PIN;
 }
 
@@ -140,6 +188,7 @@ let settings = {
   security: 'WPA',
   title: '',
   host: '', // QR에 넣을 주소를 직접 지정할 때 (예: 192.168.0.10:3000)
+  openJoin: false,     // false = 등록된 태블릿만 작성 가능 (기본) / true = 누구나(휴대폰 QR 참여 허용)
   moderation: false,   // true = 관리자가 승인한 방명록만 LED에 송출
   autoApproveSec: 0,   // 승인 모드에서 N초 안에 거절하지 않으면 자동 송출 (0 = 끔)
   autoSince: 0,        // 자동 송출을 켠 시각 — 그 전부터 기다리던 글도 이 시각부터 카운트 (한꺼번에 튀어나오지 않게)
@@ -240,6 +289,8 @@ const server = http.createServer(async (req, res) => {
 
     // 서명 등록 (태블릿)
     if (req.method === 'POST' && p === '/api/signatures') {
+      const device = deviceFrom(req);
+      if (!device && !settings.openJoin) return send(res, 403, { error: 'unregistered', message: '등록된 태블릿에서만 작성할 수 있습니다' });
       const body = JSON.parse(await readBody(req));
       const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(body.image || '');
       if (!m) return send(res, 400, { error: '이미지 형식이 올바르지 않습니다' });
@@ -261,6 +312,7 @@ const server = http.createServer(async (req, res) => {
         id,
         file,
         clientId,
+        deviceId: device ? device.id : null,
         w: Math.max(1, Math.min(10000, Number(body.w) || 0)),
         h: Math.max(1, Math.min(10000, Number(body.h) || 0)),
         color: COLOR_RE.test(body.color) ? body.color : '#ffffff',
@@ -269,6 +321,7 @@ const server = http.createServer(async (req, res) => {
       };
       entries.push(entry);
       saveIndex();
+      if (device) { device.count = (device.count || 0) + 1; device.lastSeen = entry.createdAt; saveDevices(); broadcast('devices', devices.map(publicDevice)); }
       if (entry.status === 'approved') broadcast('signature', publicEntry(entry));
       else { broadcast('pending', publicEntry(entry)); scheduleAuto(entry); }
       console.log(`[방명록] #${entries.length} 등록 (${(buf.length / 1024).toFixed(1)}KB)${entry.status === 'pending' ? ' — 승인 대기' : ''}`);
@@ -304,10 +357,75 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: true });
     }
 
+    // ----- 태블릿 등록 -----
+    // 태블릿: 내가 등록된 기기인지 확인 (작성 화면이 켜질 때·주기적으로 호출)
+    if (req.method === 'GET' && p === '/api/device') {
+      const d = deviceFrom(req);
+      if (d) { d.lastSeen = new Date().toISOString(); saveDevices(); }
+      return send(res, 200, { registered: !!d, device: d ? publicDevice(d) : null, openJoin: !!settings.openJoin });
+    }
+    // 관리자: 등록 코드 발급
+    if (req.method === 'POST' && p === '/api/pair/code') {
+      if (!isAdmin(req, url)) return send(res, 401, { error: 'PIN이 필요합니다' });
+      const now = Date.now();
+      for (const [c, exp] of pairCodes) if (exp < now) pairCodes.delete(c);
+      let code;
+      do { code = String(crypto.randomInt(0, 1000000)).padStart(6, '0'); } while (pairCodes.has(code));
+      const expiresAt = now + 10 * 60 * 1000;
+      pairCodes.set(code, expiresAt);
+      return send(res, 200, { code, expiresAt });
+    }
+    // 태블릿: 등록 코드로 등록 → 기기 토큰 발급
+    if (req.method === 'POST' && p === '/api/pair') {
+      const now = Date.now();
+      pairFails = pairFails.filter((t) => now - t < 60 * 1000);
+      if (pairFails.length >= 10) return send(res, 429, { error: '시도가 너무 많습니다. 1분 뒤 다시 시도하세요' });
+      const body = JSON.parse((await readBody(req)) || '{}');
+      const code = String(body.code || '').replace(/\D/g, '');
+      const exp = pairCodes.get(code);
+      if (!exp || exp < now) { pairFails.push(now); return send(res, 403, { error: '등록 코드가 틀렸거나 만료되었습니다' }); }
+      pairCodes.delete(code); // 1회용
+      const token = crypto.randomBytes(24).toString('hex');
+      const d = {
+        id: 'dev-' + crypto.randomBytes(4).toString('hex'),
+        name: cleanStr(body.name, 30) || `태블릿 ${devices.length + 1}`,
+        tokenHash: sha(token),
+        createdAt: new Date().toISOString(),
+        lastSeen: new Date().toISOString(),
+        count: 0,
+      };
+      devices.push(d);
+      saveDevices(true);
+      broadcast('devices', devices.map(publicDevice));
+      console.log(`[기기] "${d.name}" 등록됨`);
+      return send(res, 201, { token, device: publicDevice(d) });
+    }
+    // 관리자: 등록 기기 목록 / 이름 변경 / 등록 해제
+    if (req.method === 'GET' && p === '/api/devices') {
+      if (!isAdmin(req, url)) return send(res, 401, { error: 'PIN이 필요합니다' });
+      return send(res, 200, devices.map(publicDevice));
+    }
+    const devAct = /^\/api\/devices\/([\w-]+)$/.exec(p);
+    if (devAct && (req.method === 'DELETE' || req.method === 'PATCH')) {
+      if (!isAdmin(req, url)) return send(res, 401, { error: 'PIN이 필요합니다' });
+      const d = devices.find((x) => x.id === devAct[1]);
+      if (!d) return send(res, 404, { error: 'not found' });
+      if (req.method === 'DELETE') {
+        devices = devices.filter((x) => x !== d);
+        console.log(`[기기] "${d.name}" 등록 해제`);
+      } else {
+        const body = JSON.parse((await readBody(req)) || '{}');
+        if (cleanStr(body.name, 30)) d.name = cleanStr(body.name, 30);
+      }
+      saveDevices(true);
+      broadcast('devices', devices.map(publicDevice));
+      return send(res, 200, { ok: true });
+    }
+
     if (req.method === 'GET' && p === '/api/info') {
       const primary = primaryAddress();
       return send(res, 200, {
-        addresses: lanAddresses(), primary, port: PORT, count: entries.length, pin: !!ADMIN_PIN, serverTime: Date.now(),
+        addresses: lanAddresses(), primary, port: PORT, count: entries.length, local: isLocal(req), adminPin: isLocal(req) ? ADMIN_PIN : undefined, serverTime: Date.now(),
         padUrl: `http://${settings.host || primary + ':' + PORT}/pad`,
       });
     }
@@ -327,6 +445,7 @@ const server = http.createServer(async (req, res) => {
       if (has('title')) settings.title = cleanStr(body.title, 80);
       if (has('host')) settings.host = cleanStr(body.host, 100).replace(/^https?:\/\//, '').replace(/\/.*$/, '');
       const before = settings.moderation && settings.autoApproveSec > 0;
+      if (has('openJoin')) settings.openJoin = body.openJoin === true;
       if (has('moderation')) settings.moderation = body.moderation === true;
       if (has('autoApproveSec')) settings.autoApproveSec = Math.max(0, Math.min(3600, Math.round(Number(body.autoApproveSec) || 0)));
       if (!before && settings.moderation && settings.autoApproveSec > 0) settings.autoSince = Date.now();
@@ -367,8 +486,17 @@ server.listen(PORT, '0.0.0.0', () => {
   }
   console.log(` 저장 위치: ${SIG_DIR}`);
   console.log(` 현재 저장된 방명록: ${entries.length}개`);
-  if (ADMIN_PIN) console.log(' 관리자 PIN 보호: 켜짐');
+  console.log(` 관리자 PIN: ${ADMIN_PIN}   (이 노트북에서는 PIN 없이 관리자 사용 가능)`);
+  console.log(` 등록된 태블릿: ${devices.length}대${settings.openJoin ? '   ⚠ 누구나 참여 모드(휴대폰 허용) 켜짐' : '   (등록된 태블릿만 작성 가능)'}`);
   if (settings.moderation) console.log(` 승인 후 송출 모드: 켜짐${settings.autoApproveSec ? ` (${settings.autoApproveSec}초 후 자동 송출)` : ''}`);
   rescheduleAll();
   console.log(line);
 });
+
+// 창을 닫거나 Ctrl+C로 끌 때 저장 대기 중인 내용을 마저 기록
+function flushAndExit() {
+  try { if (saveTimer) writeIndexNow(); } catch (e) { console.error(e); }
+  try { if (devTimer) writeDevicesNow(); } catch (e) { console.error(e); }
+  process.exit(0);
+}
+['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK'].forEach((sig) => { try { process.on(sig, flushAndExit); } catch (_) {} });

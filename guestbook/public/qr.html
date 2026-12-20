@@ -84,6 +84,14 @@
 
     const steps = document.getElementById('steps');
     const warn = document.getElementById('warn');
+    if (!settings.openJoin) {
+      steps.className = 'steps';
+      steps.innerHTML = '<div class="step"><div class="num">🔒 휴대폰 참여가 꺼져 있습니다</div><div class="cap">지금은 <strong>현장에 설치된 태블릿</strong>에서만 방명록을 쓸 수 있습니다.<br>휴대폰 QR 참여를 쓰려면 관리자 화면에서 “누구나” 모드로 바꾸세요.</div></div>';
+      document.getElementById('foot').hidden = true;
+      warn.hidden = true;
+      return;
+    }
+    document.getElementById('foot').hidden = false;
     const hasWifi = !!settings.ssid;
 
     if (hasWifi) {

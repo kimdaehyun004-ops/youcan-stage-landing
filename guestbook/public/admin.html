@@ -65,6 +65,29 @@
   .auto-label { position: absolute; right: 8px; top: 8px; font-size: 11px; color: #ffd36b; background: #000a; padding: 2px 7px; border-radius: 6px; }
   .tag { font-size: 11px; padding: 2px 7px; border-radius: 6px; background: #262636; color: #bbb; }
   .keys { color: #777; }
+
+  /* 등록된 태블릿 */
+  .devsec { margin: 0 20px; padding: 14px 0; border-bottom: 1px solid #1a1a24; }
+  .devhead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .devhead h2 { font-size: 16px; margin: 0 8px 0 0; }
+  .join { display: inline-flex; border: 1px solid #333; border-radius: 10px; overflow: hidden; }
+  .join button { border: 0; border-radius: 0; background: #161622; color: #999; }
+  .join button.on { background: #2a2a3c; color: #fff; font-weight: 700; }
+  .join button.on.warn { background: #4a2a10; color: #ffcf8a; }
+  .devs { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+  .dev { display: flex; align-items: center; gap: 10px; background: #13131d; border: 1px solid #23232f; border-radius: 12px; padding: 10px 12px; font-size: 14px; }
+  .dev .dot { width: 9px; height: 9px; border-radius: 50%; background: #555; }
+  .dev .dot.on { background: #4ade80; box-shadow: 0 0 8px #4ade80; }
+  .dev small { color: #888; display: block; font-size: 12px; }
+  .dev button { padding: 5px 9px; font-size: 12px; }
+  .pairbox { display: none; margin-top: 14px; gap: 22px; align-items: center; background: #15151f; border: 1px solid #3a3320; border-radius: 16px; padding: 16px 20px; max-width: 760px; }
+  .pairbox.show { display: flex; }
+  .pairbox > button { white-space: nowrap; }
+  .pairbox .qr { width: 170px; height: 170px; background: #fff; border-radius: 12px; padding: 8px; flex: none; }
+  .pairbox .code { font-size: 46px; font-weight: 800; letter-spacing: .2em; color: #ffd36b; font-family: ui-monospace, Menlo, Consolas, monospace; }
+  .pairbox ol { margin: 8px 0 0; padding-left: 20px; color: #bbb; font-size: 14px; line-height: 1.7; }
+  .pinnote { color: #888; font-size: 13px; }
+  .pinnote b { color: #ffd98a; font-family: ui-monospace, Menlo, monospace; letter-spacing: .1em; }
   .keys kbd { background: #222; border: 1px solid #444; border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; font-size: 11px; color: #ddd; }
 </style>
 </head>
@@ -100,8 +123,33 @@
 </header>
 
 <div class="links" id="links"></div>
+<section class="devsec">
+  <div class="devhead">
+    <h2>🔒 등록된 태블릿</h2>
+    <div class="join" id="join" title="방명록을 쓸 수 있는 기기">
+      <button data-v="0">등록된 태블릿만</button>
+      <button data-v="1">누구나 (휴대폰 QR 허용)</button>
+    </div>
+    <button id="newPair">＋ 새 태블릿 등록</button>
+    <span style="flex:1"></span>
+    <span class="pinnote" id="pinnote"></span>
+  </div>
+  <div class="pairbox" id="pairbox">
+    <div class="qr" id="pairQr"></div>
+    <div>
+      <div style="color:#aaa;font-size:13px">등록 코드 (1회용 · <span id="pairLeft"></span>)</div>
+      <div class="code" id="pairCode"></div>
+      <ol>
+        <li>등록할 태블릿 카메라로 왼쪽 QR을 찍거나, 태블릿에서 작성 화면을 열고 <b>“직원용 · 이 태블릿 등록하기”</b>를 눌러 코드를 입력</li>
+        <li>태블릿 이름(예: 입구 왼쪽)을 넣고 등록 → 이 목록에 나타나면 완료</li>
+      </ol>
+    </div>
+    <button id="pairClose" style="align-self:flex-start">닫기</button>
+  </div>
+  <div class="devs" id="devs"></div>
+</section>
 <details class="settings" id="settingsBox">
-  <summary>📱 QR 안내 · 행사장 Wi-Fi 설정</summary>
+  <summary>📱 휴대폰 참여 QR · Wi-Fi 설정 <span style="color:#888;font-weight:400">(“누구나” 모드에서만 사용)</span></summary>
   <form class="form" id="settingsForm" autocomplete="off">
     <label>행사장 Wi-Fi 이름 (SSID)<input name="ssid" placeholder="예: iptime_wedding"></label>
     <label>Wi-Fi 비밀번호<input name="password" placeholder="없으면 비워두기"></label>
@@ -121,6 +169,8 @@
 <div class="toolbar" id="toolbar"></div>
 <div class="grid" id="grid"></div>
 
+<script src="/vendor/qrcode.js"></script>
+<script src="/qr-common.js"></script>
 <script>
 (() => {
   // ---------- 공통 ----------
@@ -204,7 +254,7 @@
     d.dataset.id = e.id;
     d.innerHTML = `<div class="thumb"><img alt=""></div><div class="meta"><span class="time"></span><span class="acts"></span></div>`;
     d.querySelector('img').src = e.url;
-    d.querySelector('.time').textContent = fmt(e.createdAt) + (e.by === 'auto' ? ' · 자동 송출' : '');
+    d.querySelector('.time').textContent = fmt(e.createdAt) + (e.device ? ' · ' + e.device : '') + (e.by === 'auto' ? ' · 자동 송출' : '');
     const acts = d.querySelector('.acts');
     const btn = (label, cls, fn) => { const b = document.createElement('button'); b.textContent = label; if (cls) b.className = cls; b.onclick = fn; acts.appendChild(b); acts.append(' '); return b; };
 
@@ -336,6 +386,76 @@
     render();
   }
 
+  // ---------- 등록된 태블릿 ----------
+  let devices = [];
+  const ago = (iso) => {
+    const s = Math.round((Date.now() + skew - Date.parse(iso)) / 1000);
+    return s < 20 ? '지금 연결됨' : s < 60 ? `${s}초 전` : s < 3600 ? `${Math.round(s / 60)}분 전` : new Date(iso).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  };
+  function renderDevices() {
+    const box = document.getElementById('devs');
+    box.innerHTML = '';
+    if (!devices.length) {
+      box.innerHTML = `<span style="color:#888;font-size:14px">${settings.openJoin ? '등록된 태블릿이 없습니다' : '⚠ 등록된 태블릿이 없어 지금은 아무도 방명록을 쓸 수 없습니다. “＋ 새 태블릿 등록”을 눌러주세요'}</span>`;
+      return;
+    }
+    for (const d of devices) {
+      const el = document.createElement('div');
+      el.className = 'dev';
+      const live = Date.now() + skew - Date.parse(d.lastSeen) < 20000;
+      el.innerHTML = `<i class="dot ${live ? 'on' : ''}"></i><div><b></b><small></small></div><button data-a="ren">이름</button><button class="danger" data-a="del">등록 해제</button>`;
+      el.querySelector('b').textContent = d.name;
+      el.querySelector('small').textContent = `${ago(d.lastSeen)} · ${d.count}개 작성`;
+      el.querySelector('[data-a=ren]').onclick = async () => {
+        const name = prompt('태블릿 이름', d.name);
+        if (name) await call('/api/devices/' + d.id, { method: 'PATCH', body: JSON.stringify({ name }) });
+      };
+      el.querySelector('[data-a=del]').onclick = async () => {
+        if (confirm(`“${d.name}” 등록을 해제할까요? 이 태블릿은 바로 잠금 화면으로 바뀝니다.`)) await call('/api/devices/' + d.id, { method: 'DELETE' });
+      };
+      box.appendChild(el);
+    }
+  }
+  setInterval(() => loadDevices(), 8000); // '지금 연결됨' 표시를 최신으로 유지
+  async function loadDevices() {
+    const r = await call('/api/devices');
+    if (r.ok) { devices = await r.json(); renderDevices(); }
+  }
+  function paintJoin() {
+    document.querySelectorAll('#join button').forEach(b => {
+      const on = (b.dataset.v === '1') === !!settings.openJoin;
+      b.classList.toggle('on', on);
+      b.classList.toggle('warn', on && b.dataset.v === '1');
+    });
+    renderDevices();
+  }
+  document.querySelectorAll('#join button').forEach(b => b.onclick = async () => {
+    const v = b.dataset.v === '1';
+    if (v === !!settings.openJoin) return;
+    if (v && !confirm('누구나 모드로 바꾸면 Wi-Fi에 연결된 휴대폰 등 아무 기기나 방명록을 쓸 수 있습니다. 바꿀까요?')) return;
+    const r = await post('/api/settings', { openJoin: v });
+    if (r.ok) { settings = await r.json(); paintJoin(); }
+  });
+
+  let pairTimer;
+  document.getElementById('newPair').onclick = async () => {
+    const r = await post('/api/pair/code');
+    if (!r.ok) return;
+    const { code, expiresAt } = await r.json();
+    const { padUrl } = await GuestbookQR.loadQrInfo();
+    document.getElementById('pairCode').textContent = code;
+    document.getElementById('pairQr').innerHTML = GuestbookQR.qrSvg(padUrl + '?pair=' + code, { margin: 1 });
+    document.getElementById('pairbox').classList.add('show');
+    clearInterval(pairTimer);
+    const tick = () => {
+      const left = Math.max(0, expiresAt - (Date.now() + skew));
+      document.getElementById('pairLeft').textContent = left ? `${Math.floor(left / 60000)}분 ${String(Math.floor(left / 1000) % 60).padStart(2, '0')}초 남음` : '만료됨 — 다시 발급하세요';
+      if (!left) clearInterval(pairTimer);
+    };
+    tick(); pairTimer = setInterval(tick, 1000);
+  };
+  document.getElementById('pairClose').onclick = () => { document.getElementById('pairbox').classList.remove('show'); clearInterval(pairTimer); };
+
   let formFilled = false;
   async function load() {
     const [list, st, info] = await Promise.all([
@@ -348,6 +468,10 @@
     settings = st;
     skew = info.serverTime - Date.now();
     paintMod();
+    paintJoin();
+    loadDevices();
+    document.getElementById('pinnote').innerHTML = info.adminPin
+      ? `다른 기기에서 관리자 접속 시 PIN: <b>${info.adminPin}</b>` : '';
     if (settings.moderation) tab = 'pending';
     render();
 
@@ -366,7 +490,12 @@
   es.addEventListener('signature', ev => { const e = JSON.parse(ev.data); upsert(e, !items.has(e.id)); });
   es.addEventListener('status', ev => upsert(JSON.parse(ev.data)));
   es.addEventListener('deleted', ev => { items.delete(JSON.parse(ev.data).id); render(); });
-  es.addEventListener('settings', ev => { settings = JSON.parse(ev.data); paintMod(); render(); });
+  es.addEventListener('settings', ev => { settings = JSON.parse(ev.data); paintMod(); paintJoin(); render(); });
+  es.addEventListener('devices', ev => {
+    const before = devices.length;
+    devices = JSON.parse(ev.data); renderDevices();
+    if (devices.length > before) document.getElementById('pairClose').click(); // 등록 완료되면 코드 창 닫기
+  });
   es.addEventListener('open', () => load()); // 재연결 시 놓친 변경 반영
 
   document.querySelectorAll('.tab').forEach(b => b.onclick = () => { tab = b.dataset.tab; focusIdx = 0; render(); });

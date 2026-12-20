@@ -305,7 +305,8 @@
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(item), signal: ctrl.signal,
       });
       if (!res.ok && res.status >= 500) throw new Error('server ' + res.status);
-      return res.ok;
+      if (!res.ok) return null;
+      return await res.json().catch(() => ({}));
     } finally { clearTimeout(t); }
   }
 
@@ -350,9 +351,13 @@
       fly.style.opacity = '0';
     }));
 
-    let ok = false;
-    try { ok = await post(item); } catch (_) { ok = false; }
-    if (!ok) {
+    let result = null;
+    try { result = await post(item); } catch (_) { result = null; }
+    const pending = result && result.status === 'pending';
+    document.querySelector('#thanks .sub').textContent = pending
+      ? '확인 후 대형 화면에 띄워드릴게요 ✨'
+      : '대형 화면을 확인해 보세요 ✨';
+    if (!result) {
       const q = loadQ(); q.push(item); saveQ(q);
       toast('네트워크가 불안정해 잠시 후 자동으로 다시 보낼게요');
     }

@@ -47,8 +47,10 @@ function saveIndex() {
   }, 50);
 }
 
+// status: 'approved'(송출) | 'pending'(승인 대기) | 'rejected'(거절). 예전 데이터는 status가 없으면 송출된 것으로 취급
+const statusOf = (e) => e.status || 'approved';
 function publicEntry(e) {
-  return { id: e.id, url: '/sig/' + e.file, w: e.w, h: e.h, color: e.color, createdAt: e.createdAt };
+  return { id: e.id, url: '/sig/' + e.file, w: e.w, h: e.h, color: e.color, createdAt: e.createdAt, status: statusOf(e) };
 }
 
 // ---------- 실시간 전송 (Server-Sent Events) ----------
@@ -138,8 +140,40 @@ let settings = {
   security: 'WPA',
   title: '',
   host: '', // QR에 넣을 주소를 직접 지정할 때 (예: 192.168.0.10:3000)
+  moderation: false,   // true = 관리자가 승인한 방명록만 LED에 송출
+  autoApproveSec: 0,   // 승인 모드에서 N초 안에 거절하지 않으면 자동 송출 (0 = 끔)
+  autoSince: 0,        // 자동 송출을 켠 시각 — 그 전부터 기다리던 글도 이 시각부터 카운트 (한꺼번에 튀어나오지 않게)
 };
 try { Object.assign(settings, JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'))); } catch (_) {}
+// ---------- 승인 처리 ----------
+const autoTimers = new Map();
+function setStatus(e, status, by) {
+  const prev = statusOf(e);
+  if (prev === status) return false;
+  e.status = status;
+  e.reviewedAt = new Date().toISOString();
+  clearTimeout(autoTimers.get(e.id));
+  autoTimers.delete(e.id);
+  saveIndex();
+  // LED 화면은 'signature'(새로 송출) / 'remove'(내리기)만 듣고, 관리자 화면은 'status'로 목록을 갱신
+  if (status === 'approved') broadcast('signature', publicEntry(e));
+  if (prev === 'approved' && status !== 'approved') broadcast('remove', { id: e.id });
+  broadcast('status', { ...publicEntry(e), by: by || 'admin' });
+  console.log(`[방명록] ${e.id} → ${status === 'approved' ? '송출' : status === 'rejected' ? '거절' : '대기'}${by === 'auto' ? ' (자동)' : ''}`);
+  return true;
+}
+function scheduleAuto(e) {
+  clearTimeout(autoTimers.get(e.id));
+  autoTimers.delete(e.id);
+  if (statusOf(e) !== 'pending' || !settings.moderation || !settings.autoApproveSec) return;
+  const due = autoDueAt(e);
+  autoTimers.set(e.id, setTimeout(() => setStatus(e, 'approved', 'auto'), Math.max(0, due - Date.now())));
+}
+const rescheduleAll = () => entries.forEach(scheduleAuto);
+function autoDueAt(e) {
+  return Math.max(Date.parse(e.createdAt), settings.autoSince || 0) + settings.autoApproveSec * 1000;
+}
+
 function cleanStr(v, max) { return typeof v === 'string' ? v.replace(/[\u0000-\u001f]/g, '').slice(0, max) : ''; }
 
 // ---------- 라우팅 ----------
@@ -178,8 +212,30 @@ const server = http.createServer(async (req, res) => {
     }
 
     // 목록
+    // 기본: 송출된 것만 (LED 화면용) / ?status=all|pending|rejected (관리자용)
     if (req.method === 'GET' && p === '/api/signatures') {
-      return send(res, 200, entries.map(publicEntry));
+      const want = url.searchParams.get('status') || 'approved';
+      const list = want === 'all' ? entries : entries.filter((e) => statusOf(e) === want);
+      return send(res, 200, list.map(publicEntry));
+    }
+
+    // 승인 / 거절 / 대기로 되돌리기 (관리자)
+    const act = /^\/api\/signatures\/([\w-]+)\/(approve|reject|pending)$/.exec(p);
+    if (req.method === 'POST' && act) {
+      if (!isAdmin(req, url)) return send(res, 401, { error: 'PIN이 필요합니다' });
+      const e = entries.find((x) => x.id === act[1]);
+      if (!e) return send(res, 404, { error: 'not found' });
+      const status = { approve: 'approved', reject: 'rejected', pending: 'pending' }[act[2]];
+      setStatus(e, status);
+      if (status === 'pending') scheduleAuto(e);
+      return send(res, 200, publicEntry(e));
+    }
+    if (req.method === 'POST' && p === '/api/approve-all') {
+      if (!isAdmin(req, url)) return send(res, 401, { error: 'PIN이 필요합니다' });
+      const pend = entries.filter((e) => statusOf(e) === 'pending');
+      // 한꺼번에 송출하면 화면 중앙이 겹치므로 1.2초 간격으로 차례로 띄움
+      pend.forEach((e, i) => setTimeout(() => setStatus(e, 'approved'), i * 1200));
+      return send(res, 200, { ok: true, count: pend.length });
     }
 
     // 서명 등록 (태블릿)
@@ -209,11 +265,13 @@ const server = http.createServer(async (req, res) => {
         h: Math.max(1, Math.min(10000, Number(body.h) || 0)),
         color: COLOR_RE.test(body.color) ? body.color : '#ffffff',
         createdAt: new Date().toISOString(),
+        status: settings.moderation ? 'pending' : 'approved',
       };
       entries.push(entry);
       saveIndex();
-      broadcast('signature', publicEntry(entry));
-      console.log(`[방명록] #${entries.length} 등록 (${(buf.length / 1024).toFixed(1)}KB)`);
+      if (entry.status === 'approved') broadcast('signature', publicEntry(entry));
+      else { broadcast('pending', publicEntry(entry)); scheduleAuto(entry); }
+      console.log(`[방명록] #${entries.length} 등록 (${(buf.length / 1024).toFixed(1)}KB)${entry.status === 'pending' ? ' — 승인 대기' : ''}`);
       return send(res, 201, publicEntry(entry));
     }
 
@@ -224,12 +282,15 @@ const server = http.createServer(async (req, res) => {
       const idx = entries.findIndex((e) => e.id === id);
       if (idx === -1) return send(res, 404, { error: 'not found' });
       const [e] = entries.splice(idx, 1);
+      clearTimeout(autoTimers.get(e.id));
+      autoTimers.delete(e.id);
       saveIndex();
       // 파일은 휴지통 폴더로 이동(실수 복구용)
       const trash = path.join(DATA_DIR, 'trash');
       fs.mkdirSync(trash, { recursive: true });
       try { fs.renameSync(path.join(SIG_DIR, e.file), path.join(trash, e.file)); } catch (_) {}
       broadcast('remove', { id });
+      broadcast('deleted', { id });
       return send(res, 200, { ok: true });
     }
 
@@ -246,7 +307,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && p === '/api/info') {
       const primary = primaryAddress();
       return send(res, 200, {
-        addresses: lanAddresses(), primary, port: PORT, count: entries.length, pin: !!ADMIN_PIN,
+        addresses: lanAddresses(), primary, port: PORT, count: entries.length, pin: !!ADMIN_PIN, serverTime: Date.now(),
         padUrl: `http://${settings.host || primary + ':' + PORT}/pad`,
       });
     }
@@ -258,14 +319,19 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && p === '/api/settings') {
       if (!isAdmin(req, url)) return send(res, 401, { error: 'PIN이 필요합니다' });
       const body = JSON.parse((await readBody(req)) || '{}');
-      settings = {
-        ssid: cleanStr(body.ssid, 64),
-        password: cleanStr(body.password, 64),
-        security: SECURITY.includes(body.security) ? body.security : 'WPA',
-        title: cleanStr(body.title, 80),
-        host: cleanStr(body.host, 100).replace(/^https?:\/\//, '').replace(/\/.*$/, ''),
-      };
+      // 보낸 항목만 바꿈 (Wi-Fi 폼과 승인 모드 스위치가 서로 덮어쓰지 않도록)
+      const has = (k) => Object.prototype.hasOwnProperty.call(body, k);
+      if (has('ssid')) settings.ssid = cleanStr(body.ssid, 64);
+      if (has('password')) settings.password = cleanStr(body.password, 64);
+      if (has('security')) settings.security = SECURITY.includes(body.security) ? body.security : 'WPA';
+      if (has('title')) settings.title = cleanStr(body.title, 80);
+      if (has('host')) settings.host = cleanStr(body.host, 100).replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+      const before = settings.moderation && settings.autoApproveSec > 0;
+      if (has('moderation')) settings.moderation = body.moderation === true;
+      if (has('autoApproveSec')) settings.autoApproveSec = Math.max(0, Math.min(3600, Math.round(Number(body.autoApproveSec) || 0)));
+      if (!before && settings.moderation && settings.autoApproveSec > 0) settings.autoSince = Date.now();
       fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 1));
+      rescheduleAll();
       broadcast('settings', settings);
       return send(res, 200, settings);
     }
@@ -302,5 +368,7 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log(` 저장 위치: ${SIG_DIR}`);
   console.log(` 현재 저장된 방명록: ${entries.length}개`);
   if (ADMIN_PIN) console.log(' 관리자 PIN 보호: 켜짐');
+  if (settings.moderation) console.log(` 승인 후 송출 모드: 켜짐${settings.autoApproveSec ? ` (${settings.autoApproveSec}초 후 자동 송출)` : ''}`);
+  rescheduleAll();
   console.log(line);
 });

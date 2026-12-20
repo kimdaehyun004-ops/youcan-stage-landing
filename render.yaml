@@ -1,25 +1,35 @@
 # 손글씨 방명록 — Render 배포 설정 (Blueprint)
 # 이 저장소의 guestbook/ 폴더만 배포합니다. (랜딩 페이지는 기존처럼 Vercel)
 # 참고: https://render.com/docs/blueprint-spec
+#
+# ▶ 지금은 '무료 시연용' 설정입니다.
+#   - 15분 동안 접속이 없으면 서버가 잠들고, 잠들거나 재배포되면
+#     방명록 이미지·태블릿 등록·관리자 설정이 모두 초기화됩니다. (Render 무료 플랜 제한)
+#   - 다시 깨어날 때 약 1분 걸립니다.
+#
+# ▶ 실제 행사용(이미지 영구 보관)으로 바꾸려면:
+#   plan을 0.5c-512mb로 바꾸고, 아래 '유료 전환' 주석 두 곳의 # 을 지우세요.
 services:
   - type: web
     name: youcan-guestbook
     runtime: node
     rootDir: guestbook
     region: singapore          # 한국에서 가장 가까운 Render 지역
-    plan: 0.5c-512mb           # 유료(0.5 CPU / 512MB). 영구 디스크는 유료 플랜에서만 붙일 수 있음
+    plan: free                 # 무료 시연용 (유료 전환 시: 0.5c-512mb)
     buildCommand: echo "no build step"
     startCommand: node server.js
     healthCheckPath: /api/info
-    autoDeployTrigger: 'off'   # 행사 중 코드 푸시로 서버가 재시작되지 않도록 수동 배포
+    autoDeployTrigger: 'off'   # 코드 푸시로 서버가 재시작(=초기화)되지 않도록 수동 배포
     envVars:
       - key: ADMIN_PIN
         sync: false            # 처음 만들 때 Render가 값을 물어봄 — 길고 추측하기 어려운 값으로
-      - key: DATA_DIR
-        value: /var/data       # 아래 디스크 위치 — 방명록 이미지·기기 등록·설정이 여기 저장됨
       - key: TZ
         value: Asia/Seoul      # 보관 이미지 파일 이름을 한국 시각으로
-    disk:
-      name: guestbook-data
-      mountPath: /var/data
-      sizeGB: 1
+      # 유료 전환 ①
+      # - key: DATA_DIR
+      #   value: /var/data
+    # 유료 전환 ② (영구 디스크는 유료 플랜에서만 가능)
+    # disk:
+    #   name: guestbook-data
+    #   mountPath: /var/data
+    #   sizeGB: 1

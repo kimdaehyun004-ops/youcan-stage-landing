@@ -55,6 +55,23 @@
   .thumb { height: 150px; background: #050509; display: grid; place-items: center; padding: 10px; }
   .big .thumb { height: 210px; }
   .thumb img { max-width: 100%; max-height: 100%; }
+  /* 색을 바꾼 글은 미리보기도 그 색으로 (글씨 모양으로 색을 오려냄) */
+  .thumb .tint { width: 100%; height: 100%; -webkit-mask: var(--src) center / contain no-repeat; mask: var(--src) center / contain no-repeat; background: var(--c); filter: drop-shadow(0 0 6px var(--c)); }
+
+  /* LED 글씨 색 */
+  .inkbar { padding: 0 20px 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; color: #bbb; }
+  .inkbar b { color: #fff; margin-right: 4px; }
+  .inkbar .mode { border-radius: 999px; padding: 7px 13px; }
+  .inkbar .mode.on { background: #2a2a3c; border-color: #8a7cff; color: #fff; font-weight: 700; }
+  .sw { width: 28px; height: 28px; border-radius: 50%; border: 2px solid transparent; padding: 0; background: var(--c); box-shadow: 0 0 8px var(--c); cursor: pointer; }
+  .sw.on { border-color: #fff; transform: scale(1.15); }
+  .inkbar input[type=color] { width: 34px; height: 30px; padding: 0; border: 1px solid #333; border-radius: 8px; background: none; cursor: pointer; }
+  .inkbar .hint { color: #777; font-size: 12px; }
+  .cardink { display: flex; align-items: center; gap: 5px; padding: 0 10px 8px; flex-wrap: wrap; }
+  .cardink .sw { width: 18px; height: 18px; box-shadow: none; border-width: 2px; }
+  .cardink .reset { padding: 1px 7px; font-size: 11px; border-radius: 999px; }
+  .cardink .reset.on { border-color: #8a7cff; color: #fff; }
+  .meta a.dl { color: #9cc9ff; font-size: 12px; text-decoration: none; border: 1px solid #333; border-radius: 10px; padding: 5px 9px; }
   .meta { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; font-size: 12px; color: #888; gap: 6px; flex-wrap: wrap; }
   .meta button { padding: 5px 9px; font-size: 12px; }
   .decide { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 0 10px 10px; }
@@ -111,9 +128,18 @@
       </label>
     </div>
     <span style="flex:1"></span>
+    <a id="zip" href="/api/export.zip"><button type="button">🖼 이미지 전체 저장 (ZIP)</button></a>
     <button id="sound" title="새 대기 글 알림음">🔔 알림음 켜짐</button>
     <button id="clear">LED 화면 비우기</button>
     <button id="reload">LED 다시 불러오기</button>
+  </div>
+  <div class="inkbar" id="inkbar">
+    <b>🎨 LED 글씨 색</b>
+    <button class="mode" data-mode="original">쓴 색 그대로</button>
+    <button class="mode" data-mode="single">한 가지 색으로 통일 →</button>
+    <span id="inkSwatches" style="display:flex;gap:7px;align-items:center"></span>
+    <input type="color" id="inkCustom" title="직접 고르기">
+    <span class="hint">카드마다 아래 색 점으로 그 글만 따로 바꿀 수도 있어요 · 저장된 원본 이미지는 그대로</span>
   </div>
   <nav class="tabs">
     <button class="tab" data-tab="pending">⏳ 승인 대기<span class="n" id="n-pending">0</span></button>
@@ -252,11 +278,41 @@
     const d = document.createElement('div');
     d.className = 'card' + (fresh.has(e.id) ? ' new' : '');
     d.dataset.id = e.id;
-    d.innerHTML = `<div class="thumb"><img alt=""></div><div class="meta"><span class="time"></span><span class="acts"></span></div>`;
-    d.querySelector('img').src = e.url;
+    d.innerHTML = `<div class="thumb"></div><div class="cardink"></div><div class="meta"><span class="time"></span><span class="acts"></span></div>`;
+    const tint = tintOf(e);
+    const thumb = d.querySelector('.thumb');
+    if (tint) {
+      const m = document.createElement('div');
+      m.className = 'tint';
+      m.style.setProperty('--src', `url("${e.url}")`);
+      m.style.setProperty('--c', tint);
+      thumb.appendChild(m);
+    } else {
+      const img = document.createElement('img'); img.alt = ''; img.src = e.url; thumb.appendChild(img);
+    }
+    // 이 글만 색 바꾸기
+    const ci = d.querySelector('.cardink');
+    for (const c of INK) {
+      const b = document.createElement('button');
+      b.className = 'sw' + (e.displayColor === c ? ' on' : '');
+      b.style.setProperty('--c', c); b.title = '이 글만 ' + c;
+      b.onclick = () => recolor(e.id, c);
+      ci.appendChild(b);
+    }
+    const rs = document.createElement('button');
+    rs.className = 'reset' + (e.displayColor ? '' : ' on');
+    rs.textContent = e.displayColor ? '↺ 기본' : '기본';
+    rs.title = '전체 설정을 따름';
+    rs.onclick = () => recolor(e.id, null);
+    ci.appendChild(rs);
     d.querySelector('.time').textContent = fmt(e.createdAt) + (e.device ? ' · ' + e.device : '') + (e.by === 'auto' ? ' · 자동 송출' : '');
     const acts = d.querySelector('.acts');
     const btn = (label, cls, fn) => { const b = document.createElement('button'); b.textContent = label; if (cls) b.className = cls; b.onclick = fn; acts.appendChild(b); acts.append(' '); return b; };
+    const dl = document.createElement('a');
+    dl.className = 'dl'; dl.textContent = '⬇ 이미지'; dl.title = '보관용 이미지 저장';
+    dl.href = e.imageUrl + (e.imageUrl.includes('?') ? '&' : '?') + 'download';
+    dl.download = decodeURIComponent(e.imageUrl.split('/').pop());
+    acts.appendChild(dl); acts.append(' ');
 
     if (e.status === 'pending') {
       const dec = document.createElement('div');
@@ -281,6 +337,33 @@
       });
     }
     return d;
+  }
+
+  // ---------- LED 글씨 색 ----------
+  const INK = ['#ffffff', '#ffd36b', '#ff8fc8', '#7fd8ff', '#8affc1', '#c4a0ff', '#ff7a6b'];
+  const tintOf = (e) => e.displayColor || (settings.inkMode === 'single' ? settings.inkColor : null);
+  async function recolor(id, color) {
+    const r = await post(`/api/signatures/${encodeURIComponent(id)}/color`, { color });
+    if (r.ok) upsert(await r.json());
+  }
+  async function setInk(patch) {
+    const r = await post('/api/settings', patch);
+    if (r.ok) { settings = await r.json(); paintInk(); render(); }
+  }
+  const sws = document.getElementById('inkSwatches');
+  for (const c of INK) {
+    const b = document.createElement('button');
+    b.className = 'sw'; b.dataset.c = c; b.style.setProperty('--c', c); b.title = c;
+    b.onclick = () => setInk({ inkMode: 'single', inkColor: c });
+    sws.appendChild(b);
+  }
+  document.getElementById('inkCustom').onchange = (ev) => setInk({ inkMode: 'single', inkColor: ev.target.value });
+  document.querySelectorAll('#inkbar .mode').forEach(b => b.onclick = () => setInk({ inkMode: b.dataset.mode }));
+  function paintInk() {
+    const single = settings.inkMode === 'single';
+    document.querySelectorAll('#inkbar .mode').forEach(b => b.classList.toggle('on', b.dataset.mode === (single ? 'single' : 'original')));
+    sws.querySelectorAll('.sw').forEach(b => b.classList.toggle('on', single && b.dataset.c === settings.inkColor));
+    document.getElementById('inkCustom').value = settings.inkColor || '#ffd36b';
   }
 
   async function decide(id, action) {
@@ -469,6 +552,7 @@
     skew = info.serverTime - Date.now();
     paintMod();
     paintJoin();
+    paintInk();
     loadDevices();
     document.getElementById('pinnote').innerHTML = info.adminPin
       ? `다른 기기에서 관리자 접속 시 PIN: <b>${info.adminPin}</b>` : '';
@@ -489,8 +573,9 @@
   es.addEventListener('pending', ev => { upsert(JSON.parse(ev.data), true); beep(); });
   es.addEventListener('signature', ev => { const e = JSON.parse(ev.data); upsert(e, !items.has(e.id)); });
   es.addEventListener('status', ev => upsert(JSON.parse(ev.data)));
+  es.addEventListener('recolor', ev => upsert(JSON.parse(ev.data)));
   es.addEventListener('deleted', ev => { items.delete(JSON.parse(ev.data).id); render(); });
-  es.addEventListener('settings', ev => { settings = JSON.parse(ev.data); paintMod(); paintJoin(); render(); });
+  es.addEventListener('settings', ev => { settings = JSON.parse(ev.data); paintMod(); paintJoin(); paintInk(); render(); });
   es.addEventListener('devices', ev => {
     const before = devices.length;
     devices = JSON.parse(ev.data); renderDevices();
@@ -507,6 +592,12 @@
     const body = Object.fromEntries(new FormData(form));
     const r = await post('/api/settings', body);
     if (r.ok) { const el = document.getElementById('saved'); el.textContent = '✓ 저장됨 — QR 화면에 바로 반영됩니다'; setTimeout(() => el.textContent = '', 3000); }
+  };
+
+  // 다른 기기에서 받을 때는 PIN을 주소에 붙여서 요청
+  document.getElementById('zip').onclick = (ev) => {
+    ev.currentTarget.href = '/api/export.zip' + (pin ? '?pin=' + encodeURIComponent(pin) : '');
+    ev.currentTarget.download = `방명록_${new Date().toISOString().slice(0, 10)}.zip`;
   };
 
   document.getElementById('clear').onclick = () => post('/api/control', { action: 'clear-screen' });

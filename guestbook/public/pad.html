@@ -312,7 +312,18 @@
     g.setTransform(scale, 0, 0, scale, -minX * scale, -minY * scale);
     for (const s of strokes) drawStroke(g, s);
     const main = Object.entries(tally).sort((a, b) => b[1] - a[1])[0][0];
-    return { image: out.toDataURL('image/png'), w: out.width, h: out.height, color: main, box: { minX, minY, bw, bh } };
+
+    // 보관용 이미지: 어두운 배경 + 여백 (투명 PNG는 사진 앱에서 흰 글씨가 안 보일 수 있어서)
+    const m = Math.round(Math.max(out.width, out.height) * 0.08) + 40;
+    const view = document.createElement('canvas');
+    view.width = out.width + m * 2; view.height = out.height + m * 2;
+    const v = view.getContext('2d');
+    const grad = v.createLinearGradient(0, 0, 0, view.height);
+    grad.addColorStop(0, '#0d0d1a'); grad.addColorStop(1, '#141028');
+    v.fillStyle = grad; v.fillRect(0, 0, view.width, view.height);
+    v.drawImage(out, m, m);
+
+    return { image: out.toDataURL('image/png'), viewImage: view.toDataURL('image/png'), w: out.width, h: out.height, color: main, box: { minX, minY, bw, bh } };
   }
 
   // ---------- 전송 (실패 시 대기열에 저장 후 자동 재시도) ----------
@@ -407,7 +418,7 @@
     sending = true; updateButtons();
     const data = exportImage();
     const saved = strokes.slice();
-    const item = { image: data.image, w: data.w, h: data.h, color: data.color, clientId: Date.now().toString(36) + Math.random().toString(36).slice(2, 8) };
+    const item = { image: data.image, viewImage: data.viewImage, w: data.w, h: data.h, color: data.color, clientId: Date.now().toString(36) + Math.random().toString(36).slice(2, 8) };
 
     // 글씨가 위로 날아가는 연출
     const fly = new Image();

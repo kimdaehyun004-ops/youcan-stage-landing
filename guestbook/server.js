@@ -22,11 +22,13 @@ const PORT = Number(process.env.PORT) || 3000;
 let ADMIN_PIN = process.env.ADMIN_PIN || ''; // 비워두면 처음 실행 때 자동 생성 (data/admin-pin.txt)
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
-const SIG_DIR = path.join(DATA_DIR, 'signatures');
+const SIG_DIR = path.join(DATA_DIR, 'signatures'); // LED 송출용 (투명 배경 PNG)
+const IMG_DIR = path.join(DATA_DIR, 'images');      // 보관용 (어두운 배경 PNG, 사람이 보기 좋은 파일 이름) — 승인·거절·삭제와 상관없이 모두 보관
 const INDEX_FILE = path.join(DATA_DIR, 'index.json');
 const MAX_BODY = 8 * 1024 * 1024; // 8MB — 크롭된 PNG 한 장은 보통 수십 KB
 
 fs.mkdirSync(SIG_DIR, { recursive: true });
+fs.mkdirSync(IMG_DIR, { recursive: true });
 
 // 관리자 PIN: 다른 기기(태블릿·휴대폰)에서 관리자 기능을 쓰려면 필요. 송출 노트북 자신(localhost)은 PIN 없이 사용
 const PIN_FILE = path.join(DATA_DIR, 'admin-pin.txt');
@@ -93,7 +95,12 @@ function saveIndex() {
 const statusOf = (e) => e.status || 'approved';
 function publicEntry(e) {
   const dev = e.deviceId ? devices.find((d) => d.id === e.deviceId) : null;
-  return { id: e.id, url: '/sig/' + e.file, w: e.w, h: e.h, color: e.color, createdAt: e.createdAt, status: statusOf(e), device: dev ? dev.name : e.deviceId ? '(등록 해제된 기기)' : null };
+  return {
+    id: e.id, url: '/sig/' + e.file, w: e.w, h: e.h, color: e.color, createdAt: e.createdAt, status: statusOf(e),
+    device: dev ? dev.name : e.deviceId ? '(등록 해제된 기기)' : null,
+    displayColor: e.displayColor || null,                       // 관리자가 이 글만 따로 바꾼 LED 글씨 색
+    imageUrl: e.imageFile ? '/img/' + encodeURIComponent(e.imageFile) : '/sig/' + e.file,
+  };
 }
 
 // ---------- 실시간 전송 (Server-Sent Events) ----------
@@ -140,14 +147,66 @@ function readBody(req) {
   });
 }
 
-function serveFile(res, filePath) {
+function serveFile(res, filePath, downloadName) {
   fs.readFile(filePath, (err, buf) => {
     if (err) return send(res, 404, 'Not found', 'text/plain; charset=utf-8');
     const type = MIME[path.extname(filePath).toLowerCase()] || 'application/octet-stream';
-    const cache = filePath.startsWith(SIG_DIR) ? 'public, max-age=31536000, immutable' : 'no-cache';
-    res.writeHead(200, { 'Content-Type': type, 'Cache-Control': cache });
+    const cache = filePath.startsWith(SIG_DIR) || filePath.startsWith(IMG_DIR) ? 'public, max-age=31536000, immutable' : 'no-cache';
+    const headers = { 'Content-Type': type, 'Cache-Control': cache };
+    if (downloadName) headers['Content-Disposition'] = `attachment; filename="guestbook.png"; filename*=UTF-8''${encodeURIComponent(downloadName)}`;
+    res.writeHead(200, headers);
     res.end(buf);
   });
+}
+
+// 보관 파일 이름: 2026-05-23_14-05-09_입구왼쪽_abc123.png (컴퓨터 현지 시각)
+function archiveName(id, device) {
+  const d = new Date();
+  const z = (n) => String(n).padStart(2, '0');
+  const stamp = `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}_${z(d.getHours())}-${z(d.getMinutes())}-${z(d.getSeconds())}`;
+  const dev = device ? '_' + device.name.replace(/[\\/:*?"<>|\s]+/g, '').slice(0, 20) : '';
+  return `${stamp}${dev}_${id.split('-').pop()}.png`;
+}
+
+// ---------- ZIP 만들기 (압축 없이 묶기만 — PNG는 이미 압축되어 있음) ----------
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
+  return t;
+})();
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+function makeZip(files) {
+  const parts = [], central = [];
+  let offset = 0;
+  const now = new Date();
+  const dosTime = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
+  const dosDate = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+  for (const f of files) {
+    const name = Buffer.from(f.name, 'utf8');
+    const crc = crc32(f.data);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(0x0800, 6); // UTF-8 파일 이름
+    local.writeUInt16LE(0, 8); local.writeUInt16LE(dosTime, 10); local.writeUInt16LE(dosDate, 12);
+    local.writeUInt32LE(crc, 14); local.writeUInt32LE(f.data.length, 18); local.writeUInt32LE(f.data.length, 22);
+    local.writeUInt16LE(name.length, 26); local.writeUInt16LE(0, 28);
+    parts.push(local, name, f.data);
+    const cen = Buffer.alloc(46);
+    cen.writeUInt32LE(0x02014b50, 0); cen.writeUInt16LE(20, 4); cen.writeUInt16LE(20, 6); cen.writeUInt16LE(0x0800, 8);
+    cen.writeUInt16LE(0, 10); cen.writeUInt16LE(dosTime, 12); cen.writeUInt16LE(dosDate, 14);
+    cen.writeUInt32LE(crc, 16); cen.writeUInt32LE(f.data.length, 20); cen.writeUInt32LE(f.data.length, 24);
+    cen.writeUInt16LE(name.length, 28); cen.writeUInt32LE(offset, 42);
+    central.push(cen, name);
+    offset += 30 + name.length + f.data.length;
+  }
+  const cenSize = central.reduce((n, b) => n + b.length, 0);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10);
+  end.writeUInt32LE(cenSize, 12); end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...parts, ...central, end]);
 }
 
 function isLocal(req) {
@@ -192,6 +251,8 @@ let settings = {
   moderation: false,   // true = 관리자가 승인한 방명록만 LED에 송출
   autoApproveSec: 0,   // 승인 모드에서 N초 안에 거절하지 않으면 자동 송출 (0 = 끔)
   autoSince: 0,        // 자동 송출을 켠 시각 — 그 전부터 기다리던 글도 이 시각부터 카운트 (한꺼번에 튀어나오지 않게)
+  inkMode: 'original', // LED 글씨 색: 'original' = 쓴 색 그대로 / 'single' = 전부 inkColor 한 가지 색으로
+  inkColor: '#ffd36b',
 };
 try { Object.assign(settings, JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'))); } catch (_) {}
 // ---------- 승인 처리 ----------
@@ -239,6 +300,29 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && p === '/qr') return serveFile(res, path.join(PUBLIC_DIR, 'qr.html'));
 
     // 서명 이미지
+    if (req.method === 'GET' && p.startsWith('/img/')) {
+      const name = decodeURIComponent(path.basename(p));
+      const fp = path.join(IMG_DIR, name);
+      if (!fp.startsWith(IMG_DIR + path.sep) || !name.endsWith('.png')) return send(res, 400, { error: 'bad name' });
+      return serveFile(res, fp, url.searchParams.has('download') ? name : null);
+    }
+
+    // 전체 이미지 ZIP 다운로드 (관리자)
+    if (req.method === 'GET' && p === '/api/export.zip') {
+      if (!isAdmin(req, url)) return send(res, 401, { error: 'PIN이 필요합니다' });
+      const files = fs.readdirSync(IMG_DIR).filter((f) => f.endsWith('.png')).sort()
+        .map((f) => ({ name: '방명록/' + f, data: fs.readFileSync(path.join(IMG_DIR, f)) }));
+      const zip = makeZip(files);
+      const stamp = new Date().toISOString().slice(0, 10);
+      res.writeHead(200, {
+        'Content-Type': 'application/zip',
+        'Content-Length': zip.length,
+        'Content-Disposition': `attachment; filename="guestbook-${stamp}.zip"; filename*=UTF-8''${encodeURIComponent(`방명록_${stamp}.zip`)}`,
+        'Cache-Control': 'no-store',
+      });
+      return res.end(zip);
+    }
+
     if (req.method === 'GET' && p.startsWith('/sig/')) {
       const name = path.basename(p);
       if (!/^[\w-]+\.png$/.test(name)) return send(res, 400, { error: 'bad name' });
@@ -269,6 +353,19 @@ const server = http.createServer(async (req, res) => {
     }
 
     // 승인 / 거절 / 대기로 되돌리기 (관리자)
+    // 글씨 색 바꾸기 (관리자) — 이 글 하나만. color: '#rrggbb' 또는 null(원래대로)
+    const col = /^\/api\/signatures\/([\w-]+)\/color$/.exec(p);
+    if (req.method === 'POST' && col) {
+      if (!isAdmin(req, url)) return send(res, 401, { error: 'PIN이 필요합니다' });
+      const e = entries.find((x) => x.id === col[1]);
+      if (!e) return send(res, 404, { error: 'not found' });
+      const body = JSON.parse((await readBody(req)) || '{}');
+      e.displayColor = COLOR_RE.test(body.color) ? body.color.toLowerCase() : null;
+      saveIndex();
+      broadcast('recolor', publicEntry(e));
+      return send(res, 200, publicEntry(e));
+    }
+
     const act = /^\/api\/signatures\/([\w-]+)\/(approve|reject|pending)$/.exec(p);
     if (req.method === 'POST' && act) {
       if (!isAdmin(req, url)) return send(res, 401, { error: 'PIN이 필요합니다' });
@@ -308,11 +405,21 @@ const server = http.createServer(async (req, res) => {
       const id = Date.now().toString(36) + '-' + crypto.randomBytes(3).toString('hex');
       const file = id + '.png';
       fs.writeFileSync(path.join(SIG_DIR, file), buf);
+      // 보관용 이미지 (태블릿이 어두운 배경을 깔아서 함께 보냄). 없으면 투명 원본을 그대로 보관
+      let viewBuf = buf;
+      const vm = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(body.viewImage || '');
+      if (vm) {
+        const vb = Buffer.from(vm[1], 'base64');
+        if (vb.length > 8 && vb.readUInt32BE(0) === 0x89504e47) viewBuf = vb;
+      }
+      const imageFile = archiveName(id, device);
+      fs.writeFileSync(path.join(IMG_DIR, imageFile), viewBuf);
       const entry = {
         id,
         file,
         clientId,
         deviceId: device ? device.id : null,
+        imageFile,
         w: Math.max(1, Math.min(10000, Number(body.w) || 0)),
         h: Math.max(1, Math.min(10000, Number(body.h) || 0)),
         color: COLOR_RE.test(body.color) ? body.color : '#ffffff',
@@ -446,6 +553,8 @@ const server = http.createServer(async (req, res) => {
       if (has('host')) settings.host = cleanStr(body.host, 100).replace(/^https?:\/\//, '').replace(/\/.*$/, '');
       const before = settings.moderation && settings.autoApproveSec > 0;
       if (has('openJoin')) settings.openJoin = body.openJoin === true;
+      if (has('inkMode')) settings.inkMode = body.inkMode === 'single' ? 'single' : 'original';
+      if (has('inkColor') && COLOR_RE.test(body.inkColor)) settings.inkColor = body.inkColor.toLowerCase();
       if (has('moderation')) settings.moderation = body.moderation === true;
       if (has('autoApproveSec')) settings.autoApproveSec = Math.max(0, Math.min(3600, Math.round(Number(body.autoApproveSec) || 0)));
       if (!before && settings.moderation && settings.autoApproveSec > 0) settings.autoSince = Date.now();
@@ -484,7 +593,7 @@ server.listen(PORT, '0.0.0.0', () => {
     console.log(` QR 안내화면:   http://${ip}:${PORT}/qr`);
     console.log('');
   }
-  console.log(` 저장 위치: ${SIG_DIR}`);
+  console.log(` 방명록 이미지 보관 폴더: ${IMG_DIR}`);
   console.log(` 현재 저장된 방명록: ${entries.length}개`);
   console.log(` 관리자 PIN: ${ADMIN_PIN}   (이 노트북에서는 PIN 없이 관리자 사용 가능)`);
   console.log(` 등록된 태블릿: ${devices.length}대${settings.openJoin ? '   ⚠ 누구나 참여 모드(휴대폰 허용) 켜짐' : '   (등록된 태블릿만 작성 가능)'}`);

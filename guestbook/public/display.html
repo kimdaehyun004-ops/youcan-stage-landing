@@ -144,6 +144,34 @@
   const glowCache = new Map();
 
   // 글씨 이미지에 빛 번짐(글로우)을 미리 입혀 둔 비트맵을 만들어 두면 매 프레임 비용이 줄어듭니다
+  // ----- 글씨 색 (관리자 화면에서 변경) -----
+  // 우선순위: 이 글만 바꾼 색 > 전체 한 가지 색 모드 > 쓴 색 그대로
+  let ink = { inkMode: 'original', inkColor: '#ffd36b' };
+  const tintOf = (entry) => entry.displayColor || (ink.inkMode === 'single' ? ink.inkColor : null);
+
+  // 글씨(투명 PNG)를 한 가지 색으로 칠한 이미지 만들기
+  function tinted(img, color) {
+    const c = document.createElement('canvas');
+    c.width = img.width; c.height = img.height;
+    const g = c.getContext('2d');
+    g.drawImage(img, 0, 0);
+    g.globalCompositeOperation = 'source-in';
+    g.fillStyle = color;
+    g.fillRect(0, 0, c.width, c.height);
+    return c;
+  }
+
+  function spriteFor(img, entry) {
+    const t = tintOf(entry);
+    return makeSprite(t ? tinted(img, t) : img, t || entry.color || '#ffffff');
+  }
+
+  // 색이 바뀌면 떠다니는 위치·움직임은 그대로 두고 그림만 교체
+  function retint(it) {
+    it.sprite = spriteFor(it.img, it.entry);
+    it.color = tintOf(it.entry) || it.entry.color || '#fff';
+  }
+
   function makeSprite(img, color) {
     const maxSide = 900;
     const s = Math.min(1, maxSide / Math.max(img.width, img.height));
@@ -189,12 +217,12 @@
     img.decoding = 'async';
     img.onload = () => {
       if (items.has(entry.id)) return;
-      const sprite = makeSprite(img, entry.color || '#ffffff');
+      const sprite = spriteFor(img, entry);
       const spot = pickSpot();
       const z = 0.45 + Math.random() * 0.55; // 0.45(멀리) ~ 1(가까이)
       const now = performance.now() / 1000;
       const it = {
-        id: entry.id, sprite, z, color: entry.color || '#fff',
+        id: entry.id, sprite, z, color: tintOf(entry) || entry.color || '#fff', img, entry: { ...entry },
         hx: spot.x, hy: spot.y,            // 떠다닐 '집' 위치
         seed: Math.random() * 1000,
         vx: (Math.random() - 0.5) * 14, vy: -(4 + Math.random() * 8), // 아주 느린 상승 기류
@@ -314,6 +342,8 @@
   // ================= 서버 연결 =================
   async function loadAll() {
     try {
+      const st = await (await fetch('/api/settings', { cache: 'no-store' })).json();
+      ink = { inkMode: st.inkMode || 'original', inkColor: st.inkColor || '#ffd36b' };
       const r = await fetch('/api/signatures', { cache: 'no-store' });
       const list = await r.json();
       const now = performance.now() / 1000;
@@ -338,7 +368,19 @@
       const it = items.get(id);
       if (it) { it.state = 'leaving'; it.stateAt = performance.now() / 1000; }
     });
-    es.addEventListener('settings', () => renderQr());
+    es.addEventListener('settings', (ev) => {
+      renderQr();
+      const st = JSON.parse(ev.data);
+      if (st.inkMode !== ink.inkMode || st.inkColor !== ink.inkColor) {
+        ink = { inkMode: st.inkMode, inkColor: st.inkColor };
+        for (const it of items.values()) retint(it);
+      }
+    });
+    es.addEventListener('recolor', (ev) => {
+      const e = JSON.parse(ev.data);
+      const it = items.get(e.id);
+      if (it) { it.entry.displayColor = e.displayColor; retint(it); }
+    });
     es.addEventListener('control', (ev) => {
       const { action, id } = JSON.parse(ev.data);
       if (action === 'clear-screen') clearScreen();

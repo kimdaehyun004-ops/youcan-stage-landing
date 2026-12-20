@@ -198,7 +198,7 @@
 <script src="/vendor/qrcode.js"></script>
 <script src="/qr-common.js"></script>
 <script>
-(() => {
+(async () => {
   // ---------- 공통 ----------
   let pin = new URLSearchParams(location.search).get('pin') || sessionStorage.getItem('gb-pin') || '';
   const headers = () => ({ 'Content-Type': 'application/json', 'X-Admin-Pin': pin });
@@ -542,8 +542,8 @@
   let formFilled = false;
   async function load() {
     const [list, st, info] = await Promise.all([
-      fetch('/api/signatures?status=all').then(r => r.json()),
-      fetch('/api/settings').then(r => r.json()),
+      fetch('/api/signatures?status=all', { headers: headers() }).then(r => r.json()),
+      fetch('/api/settings', { headers: headers() }).then(r => r.json()),
       fetch('/api/info').then(r => r.json()),
     ]);
     items.clear();
@@ -565,11 +565,29 @@
       for (const k of ['ssid', 'password', 'security', 'title', 'host']) form.elements[k].value = st[k] || (k === 'security' ? 'WPA' : '');
       if (!st.ssid) document.querySelector('#settingsBox summary').textContent += '  (아직 설정 안 됨)';
     }
-    document.getElementById('links').innerHTML = info.addresses.map(ip =>
+    document.getElementById('links').innerHTML = info.online
+      ? `태블릿: <code>${info.baseUrl}/pad</code> &nbsp; LED: <code>${info.baseUrl}/display</code> &nbsp; <small>(온라인 서버)</small>`
+      : info.addresses.map(ip =>
       `태블릿: <code>http://${ip}:${info.port}/pad</code> &nbsp; LED: <code>http://${ip}:${info.port}/display</code>`).join('<br>') || '네트워크 주소를 찾지 못했습니다';
   }
 
-  const es = new EventSource('/api/events');
+  // PIN 확인 후 실시간 연결 (PIN이 맞아야 승인 대기 글·기기 목록을 받음)
+  async function ensureAuth() {
+    for (;;) {
+      const r = await fetch('/api/auth', { headers: headers() });
+      if (r.ok) return true;
+      if (r.status === 429) { alert((await r.json()).error); return false; }
+      const v = prompt(pin ? 'PIN이 틀렸습니다. 관리자 PIN을 다시 입력하세요' : '관리자 PIN을 입력하세요');
+      if (v === null) return false;
+      pin = v.trim();
+      sessionStorage.setItem('gb-pin', pin);
+    }
+  }
+  if (!(await ensureAuth())) {
+    document.body.innerHTML = '<p style="padding:40px;font-size:18px">관리자 PIN이 필요합니다. 페이지를 새로고침해서 다시 입력하세요.</p>';
+    return;
+  }
+  const es = new EventSource('/api/events?pin=' + encodeURIComponent(pin));
   es.addEventListener('pending', ev => { upsert(JSON.parse(ev.data), true); beep(); });
   es.addEventListener('signature', ev => { const e = JSON.parse(ev.data); upsert(e, !items.has(e.id)); });
   es.addEventListener('status', ev => upsert(JSON.parse(ev.data)));

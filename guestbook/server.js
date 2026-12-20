@@ -19,6 +19,8 @@ const os = require('os');
 const crypto = require('crypto');
 
 const PORT = Number(process.env.PORT) || 3000;
+// 온라인(클라우드) 모드: Render 같은 서버에 올렸을 때. '이 노트북은 PIN 없이 관리자' 예외를 끄고, 승인 전 글·기기 정보는 관리자에게만 보냄
+const ONLINE = !!process.env.RENDER || process.env.ONLINE === '1';
 let ADMIN_PIN = process.env.ADMIN_PIN || ''; // 비워두면 처음 실행 때 자동 생성 (data/admin-pin.txt)
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
@@ -104,10 +106,17 @@ function publicEntry(e) {
 }
 
 // ---------- 실시간 전송 (Server-Sent Events) ----------
-const clients = new Set();
-function broadcast(event, data) {
+const clients = new Set(); // res 객체. res.isAdmin = 관리자 화면인지
+// 승인 전 글·기기 목록 등은 관리자 화면에만 보냄 (LED·태블릿·외부인은 송출된 글만 봄)
+const ADMIN_ONLY = new Set(['pending', 'status', 'devices', 'deleted']);
+function broadcast(event, data, adminOnly) {
+  const priv = adminOnly || ADMIN_ONLY.has(event);
   const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-  for (const res of clients) res.write(msg);
+  const pubMsg = event === 'settings' ? `event: settings\ndata: ${JSON.stringify(publicSettings(false))}\n\n` : msg;
+  for (const res of clients) {
+    if (priv && !res.isAdmin) continue;
+    res.write(res.isAdmin ? msg : pubMsg);
+  }
 }
 setInterval(() => {
   for (const res of clients) res.write(': ping\n\n');
@@ -210,13 +219,33 @@ function makeZip(files) {
 }
 
 function isLocal(req) {
+  if (ONLINE) return false; // 클라우드에서는 프록시를 거쳐 들어오므로 '같은 컴퓨터' 판단을 하지 않음
   const a = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
   // 이 노트북 자신에서 온 요청 (localhost 또는 자기 IP로 접속)
   return a === '127.0.0.1' || a === '::1' || lanAddresses().includes(a);
 }
+function clientIp(req) {
+  // Render 등 프록시 뒤에서는 X-Forwarded-For의 첫 주소가 실제 접속자
+  const xff = ONLINE ? String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() : '';
+  return xff || (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+}
+const pinEq = (v) => typeof v === 'string' && v.length === ADMIN_PIN.length && crypto.timingSafeEqual(Buffer.from(v), Buffer.from(ADMIN_PIN));
 function isAdmin(req, url) {
   if (isLocal(req)) return true;
-  return req.headers['x-admin-pin'] === ADMIN_PIN || url.searchParams.get('pin') === ADMIN_PIN;
+  return pinEq(req.headers['x-admin-pin']) || pinEq(url.searchParams.get('pin'));
+}
+// PIN 무차별 대입 방지: 같은 접속자가 10분 안에 10번 틀리면 10분 동안 차단
+const pinFails = new Map(); // ip → [시각...]
+function adminGate(req, url, res) {
+  const ip = clientIp(req);
+  const now = Date.now();
+  const list = (pinFails.get(ip) || []).filter((t) => now - t < 10 * 60 * 1000);
+  if (list.length >= 10) { pinFails.set(ip, list); send(res, 429, { error: 'PIN을 너무 많이 틀렸습니다. 10분 뒤 다시 시도하세요' }); return false; }
+  if (isAdmin(req, url)) return true;
+  if (req.headers['x-admin-pin'] || url.searchParams.get('pin')) { list.push(now); pinFails.set(ip, list); }
+  else if (list.length) pinFails.set(ip, list); else pinFails.delete(ip);
+  send(res, 401, { error: 'PIN이 필요합니다' });
+  return false;
 }
 
 function lanAddresses() {
@@ -255,6 +284,12 @@ let settings = {
   inkColor: '#ffd36b',
 };
 try { Object.assign(settings, JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'))); } catch (_) {}
+// 온라인에서는 Wi-Fi 비밀번호를 관리자에게만 보여줌 (현장 공유기 모드에서는 QR 안내화면이 써야 하므로 그대로)
+function publicSettings(admin) {
+  if (admin || !ONLINE) return settings;
+  const { password, ...rest } = settings;
+  return { ...rest, password: '' };
+}
 // ---------- 승인 처리 ----------
 const autoTimers = new Map();
 function setStatus(e, status, by) {
@@ -309,7 +344,7 @@ const server = http.createServer(async (req, res) => {
 
     // 전체 이미지 ZIP 다운로드 (관리자)
     if (req.method === 'GET' && p === '/api/export.zip') {
-      if (!isAdmin(req, url)) return send(res, 401, { error: 'PIN이 필요합니다' });
+      if (!adminGate(req, url, res)) return;
       const files = fs.readdirSync(IMG_DIR).filter((f) => f.endsWith('.png')).sort()
         .map((f) => ({ name: '방명록/' + f, data: fs.readFileSync(path.join(IMG_DIR, f)) }));
       const zip = makeZip(files);
@@ -338,7 +373,8 @@ const server = http.createServer(async (req, res) => {
         'X-Accel-Buffering': 'no',
       });
       res.write('retry: 2000\n\n');
-      res.write(`event: hello\ndata: ${JSON.stringify({ count: entries.length })}\n\n`);
+      res.isAdmin = (url.searchParams.has('pin') || isLocal(req)) && isAdmin(req, url);
+      res.write(`event: hello\ndata: ${JSON.stringify({ count: entries.length, admin: res.isAdmin })}\n\n`);
       clients.add(res);
       req.on('close', () => clients.delete(res));
       return;
@@ -348,6 +384,7 @@ const server = http.createServer(async (req, res) => {
     // 기본: 송출된 것만 (LED 화면용) / ?status=all|pending|rejected (관리자용)
     if (req.method === 'GET' && p === '/api/signatures') {
       const want = url.searchParams.get('status') || 'approved';
+      if (want !== 'approved' && !adminGate(req, url, res)) return; // 승인 전·거절된 글은 관리자만
       const list = want === 'all' ? entries : entries.filter((e) => statusOf(e) === want);
       return send(res, 200, list.map(publicEntry));
     }
@@ -356,19 +393,19 @@ const server = http.createServer(async (req, res) => {
     // 글씨 색 바꾸기 (관리자) — 이 글 하나만. color: '#rrggbb' 또는 null(원래대로)
     const col = /^\/api\/signatures\/([\w-]+)\/color$/.exec(p);
     if (req.method === 'POST' && col) {
-      if (!isAdmin(req, url)) return send(res, 401, { error: 'PIN이 필요합니다' });
+      if (!adminGate(req, url, res)) return;
       const e = entries.find((x) => x.id === col[1]);
       if (!e) return send(res, 404, { error: 'not found' });
       const body = JSON.parse((await readBody(req)) || '{}');
       e.displayColor = COLOR_RE.test(body.color) ? body.color.toLowerCase() : null;
       saveIndex();
-      broadcast('recolor', publicEntry(e));
+      broadcast('recolor', publicEntry(e), statusOf(e) !== 'approved');
       return send(res, 200, publicEntry(e));
     }
 
     const act = /^\/api\/signatures\/([\w-]+)\/(approve|reject|pending)$/.exec(p);
     if (req.method === 'POST' && act) {
-      if (!isAdmin(req, url)) return send(res, 401, { error: 'PIN이 필요합니다' });
+      if (!adminGate(req, url, res)) return;
       const e = entries.find((x) => x.id === act[1]);
       if (!e) return send(res, 404, { error: 'not found' });
       const status = { approve: 'approved', reject: 'rejected', pending: 'pending' }[act[2]];
@@ -377,7 +414,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, publicEntry(e));
     }
     if (req.method === 'POST' && p === '/api/approve-all') {
-      if (!isAdmin(req, url)) return send(res, 401, { error: 'PIN이 필요합니다' });
+      if (!adminGate(req, url, res)) return;
       const pend = entries.filter((e) => statusOf(e) === 'pending');
       // 한꺼번에 송출하면 화면 중앙이 겹치므로 1.2초 간격으로 차례로 띄움
       pend.forEach((e, i) => setTimeout(() => setStatus(e, 'approved'), i * 1200));
@@ -437,7 +474,7 @@ const server = http.createServer(async (req, res) => {
 
     // 개별 삭제 (관리자)
     if (req.method === 'DELETE' && p.startsWith('/api/signatures/')) {
-      if (!isAdmin(req, url)) return send(res, 401, { error: 'PIN이 필요합니다' });
+      if (!adminGate(req, url, res)) return;
       const id = decodeURIComponent(p.slice('/api/signatures/'.length));
       const idx = entries.findIndex((e) => e.id === id);
       if (idx === -1) return send(res, 404, { error: 'not found' });
@@ -456,7 +493,7 @@ const server = http.createServer(async (req, res) => {
 
     // 관리자 명령: 화면 비우기 / 다시 띄우기
     if (req.method === 'POST' && p === '/api/control') {
-      if (!isAdmin(req, url)) return send(res, 401, { error: 'PIN이 필요합니다' });
+      if (!adminGate(req, url, res)) return;
       const body = JSON.parse((await readBody(req)) || '{}');
       const allowed = ['clear-screen', 'reload-all', 'replay'];
       if (!allowed.includes(body.action)) return send(res, 400, { error: 'unknown action' });
@@ -473,7 +510,7 @@ const server = http.createServer(async (req, res) => {
     }
     // 관리자: 등록 코드 발급
     if (req.method === 'POST' && p === '/api/pair/code') {
-      if (!isAdmin(req, url)) return send(res, 401, { error: 'PIN이 필요합니다' });
+      if (!adminGate(req, url, res)) return;
       const now = Date.now();
       for (const [c, exp] of pairCodes) if (exp < now) pairCodes.delete(c);
       let code;
@@ -509,12 +546,12 @@ const server = http.createServer(async (req, res) => {
     }
     // 관리자: 등록 기기 목록 / 이름 변경 / 등록 해제
     if (req.method === 'GET' && p === '/api/devices') {
-      if (!isAdmin(req, url)) return send(res, 401, { error: 'PIN이 필요합니다' });
+      if (!adminGate(req, url, res)) return;
       return send(res, 200, devices.map(publicDevice));
     }
     const devAct = /^\/api\/devices\/([\w-]+)$/.exec(p);
     if (devAct && (req.method === 'DELETE' || req.method === 'PATCH')) {
-      if (!isAdmin(req, url)) return send(res, 401, { error: 'PIN이 필요합니다' });
+      if (!adminGate(req, url, res)) return;
       const d = devices.find((x) => x.id === devAct[1]);
       if (!d) return send(res, 404, { error: 'not found' });
       if (req.method === 'DELETE') {
@@ -529,20 +566,34 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: true });
     }
 
+    // 관리자 PIN 확인 (관리자 화면이 처음 열릴 때)
+    if (req.method === 'GET' && p === '/api/auth') {
+      if (!adminGate(req, url, res)) return;
+      return send(res, 200, { ok: true });
+    }
+
     if (req.method === 'GET' && p === '/api/info') {
+      if (ONLINE) {
+        const proto = String(req.headers['x-forwarded-proto'] || 'https').split(',')[0];
+        const host = cleanStr(String(req.headers['x-forwarded-host'] || req.headers.host || ''), 200);
+        return send(res, 200, {
+          online: true, addresses: [], primary: host, port: PORT, count: entries.length, local: false, serverTime: Date.now(),
+          baseUrl: `${proto}://${host}`, padUrl: `${proto}://${settings.host || host}/pad`,
+        });
+      }
       const primary = primaryAddress();
       return send(res, 200, {
-        addresses: lanAddresses(), primary, port: PORT, count: entries.length, local: isLocal(req), adminPin: isLocal(req) ? ADMIN_PIN : undefined, serverTime: Date.now(),
+        online: false, addresses: lanAddresses(), primary, port: PORT, count: entries.length, local: isLocal(req), adminPin: isLocal(req) ? ADMIN_PIN : undefined, serverTime: Date.now(),
         padUrl: `http://${settings.host || primary + ':' + PORT}/pad`,
       });
     }
 
     // 행사 설정 조회/변경 (QR 화면에서 사용)
     if (req.method === 'GET' && p === '/api/settings') {
-      return send(res, 200, settings);
+      return send(res, 200, publicSettings(isAdmin(req, url)));
     }
     if (req.method === 'POST' && p === '/api/settings') {
-      if (!isAdmin(req, url)) return send(res, 401, { error: 'PIN이 필요합니다' });
+      if (!adminGate(req, url, res)) return;
       const body = JSON.parse((await readBody(req)) || '{}');
       // 보낸 항목만 바꿈 (Wi-Fi 폼과 승인 모드 스위치가 서로 덮어쓰지 않도록)
       const has = (k) => Object.prototype.hasOwnProperty.call(body, k);
@@ -580,6 +631,14 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, '0.0.0.0', () => {
+  if (ONLINE) {
+    console.log(`[방명록] 온라인 모드로 시작 (포트 ${PORT}) — 저장 위치: ${DATA_DIR}`);
+    console.log(`[방명록] 저장된 방명록 ${entries.length}개 / 등록된 태블릿 ${devices.length}대`);
+    if (!process.env.ADMIN_PIN) console.log(`[방명록] ⚠ ADMIN_PIN 환경변수가 없어 자동 생성된 PIN을 씁니다: ${ADMIN_PIN} (Render 대시보드 Environment에서 ADMIN_PIN을 정해두는 것을 권장)`);
+    if (!process.env.DATA_DIR) console.log('[방명록] ⚠ DATA_DIR이 지정되지 않았습니다. 영구 디스크가 없으면 재시작·재배포 때 방명록 이미지가 모두 사라집니다');
+    rescheduleAll();
+    return;
+  }
   const ips = lanAddresses();
   const line = '─'.repeat(56);
   console.log(line);

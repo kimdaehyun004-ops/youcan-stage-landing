@@ -10,3 +10,6 @@ node_modules
 /유캔스테이지로고 1000p@2x.png
 /유캔스테이지로고 1000p_250702.ai
 /스크린샷 *.png
+
+# Guestbook local event data
+/guestbook/data/

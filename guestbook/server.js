@@ -1,0 +1,260 @@
+#!/usr/bin/env node
+// 태블릿 손글씨 방명록 — 공유기(로컬 네트워크) 전용 서버
+// 외부 패키지 없이 Node.js 기본 모듈만 사용합니다. 인터넷이 없어도 동작합니다.
+//
+//   node server.js            (기본 포트 3000)
+//   PORT=8080 node server.js
+//
+// 태블릿:   http://<이 컴퓨터 IP>:3000/pad
+// LED 화면: http://<이 컴퓨터 IP>:3000/display
+// 관리자:   http://<이 컴퓨터 IP>:3000/admin
+
+'use strict';
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const crypto = require('crypto');
+
+const PORT = Number(process.env.PORT) || 3000;
+const ADMIN_PIN = process.env.ADMIN_PIN || '';
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
+const SIG_DIR = path.join(DATA_DIR, 'signatures');
+const INDEX_FILE = path.join(DATA_DIR, 'index.json');
+const MAX_BODY = 8 * 1024 * 1024; // 8MB — 크롭된 PNG 한 장은 보통 수십 KB
+
+fs.mkdirSync(SIG_DIR, { recursive: true });
+
+// ---------- 저장소 ----------
+let entries = [];
+try {
+  entries = JSON.parse(fs.readFileSync(INDEX_FILE, 'utf8'));
+  entries = entries.filter((e) => fs.existsSync(path.join(SIG_DIR, e.file)));
+} catch (_) {
+  entries = [];
+}
+
+let saveTimer = null;
+function saveIndex() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    const tmp = INDEX_FILE + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(entries, null, 1));
+    fs.renameSync(tmp, INDEX_FILE);
+  }, 50);
+}
+
+function publicEntry(e) {
+  return { id: e.id, url: '/sig/' + e.file, w: e.w, h: e.h, color: e.color, createdAt: e.createdAt };
+}
+
+// ---------- 실시간 전송 (Server-Sent Events) ----------
+const clients = new Set();
+function broadcast(event, data) {
+  const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const res of clients) res.write(msg);
+}
+setInterval(() => {
+  for (const res of clients) res.write(': ping\n\n');
+}, 15000);
+
+// ---------- 유틸 ----------
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.png': 'image/png',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+};
+
+function send(res, status, body, type = 'application/json; charset=utf-8') {
+  res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store' });
+  res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > MAX_BODY) {
+        reject(new Error('too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+function serveFile(res, filePath) {
+  fs.readFile(filePath, (err, buf) => {
+    if (err) return send(res, 404, 'Not found', 'text/plain; charset=utf-8');
+    const type = MIME[path.extname(filePath).toLowerCase()] || 'application/octet-stream';
+    const cache = filePath.startsWith(SIG_DIR) ? 'public, max-age=31536000, immutable' : 'no-cache';
+    res.writeHead(200, { 'Content-Type': type, 'Cache-Control': cache });
+    res.end(buf);
+  });
+}
+
+function isAdmin(req, url) {
+  if (!ADMIN_PIN) return true;
+  return req.headers['x-admin-pin'] === ADMIN_PIN || url.searchParams.get('pin') === ADMIN_PIN;
+}
+
+function lanAddresses() {
+  const out = [];
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const a of list || []) {
+      if (a.family === 'IPv4' && !a.internal) out.push(a.address);
+    }
+  }
+  return out;
+}
+
+const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+// ---------- 라우팅 ----------
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  const p = url.pathname;
+
+  try {
+    // 페이지
+    if (req.method === 'GET' && (p === '/' || p === '/index.html')) return serveFile(res, path.join(PUBLIC_DIR, 'index.html'));
+    if (req.method === 'GET' && p === '/pad') return serveFile(res, path.join(PUBLIC_DIR, 'pad.html'));
+    if (req.method === 'GET' && p === '/display') return serveFile(res, path.join(PUBLIC_DIR, 'display.html'));
+    if (req.method === 'GET' && p === '/admin') return serveFile(res, path.join(PUBLIC_DIR, 'admin.html'));
+
+    // 서명 이미지
+    if (req.method === 'GET' && p.startsWith('/sig/')) {
+      const name = path.basename(p);
+      if (!/^[\w-]+\.png$/.test(name)) return send(res, 400, { error: 'bad name' });
+      return serveFile(res, path.join(SIG_DIR, name));
+    }
+
+    // 실시간 이벤트 스트림 (LED 화면 / 관리자 화면이 구독)
+    if (req.method === 'GET' && p === '/api/events') {
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-store',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      });
+      res.write('retry: 2000\n\n');
+      res.write(`event: hello\ndata: ${JSON.stringify({ count: entries.length })}\n\n`);
+      clients.add(res);
+      req.on('close', () => clients.delete(res));
+      return;
+    }
+
+    // 목록
+    if (req.method === 'GET' && p === '/api/signatures') {
+      return send(res, 200, entries.map(publicEntry));
+    }
+
+    // 서명 등록 (태블릿)
+    if (req.method === 'POST' && p === '/api/signatures') {
+      const body = JSON.parse(await readBody(req));
+      const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(body.image || '');
+      if (!m) return send(res, 400, { error: '이미지 형식이 올바르지 않습니다' });
+      const buf = Buffer.from(m[1], 'base64');
+      // PNG 시그니처 확인
+      if (buf.length < 8 || buf.readUInt32BE(0) !== 0x89504e47) return send(res, 400, { error: 'PNG 아님' });
+
+      // 같은 요청이 재전송된 경우(네트워크 재시도) 중복 저장 방지
+      const clientId = typeof body.clientId === 'string' ? body.clientId.slice(0, 64) : '';
+      if (clientId) {
+        const dup = entries.find((e) => e.clientId === clientId);
+        if (dup) return send(res, 200, publicEntry(dup));
+      }
+
+      const id = Date.now().toString(36) + '-' + crypto.randomBytes(3).toString('hex');
+      const file = id + '.png';
+      fs.writeFileSync(path.join(SIG_DIR, file), buf);
+      const entry = {
+        id,
+        file,
+        clientId,
+        w: Math.max(1, Math.min(10000, Number(body.w) || 0)),
+        h: Math.max(1, Math.min(10000, Number(body.h) || 0)),
+        color: COLOR_RE.test(body.color) ? body.color : '#ffffff',
+        createdAt: new Date().toISOString(),
+      };
+      entries.push(entry);
+      saveIndex();
+      broadcast('signature', publicEntry(entry));
+      console.log(`[방명록] #${entries.length} 등록 (${(buf.length / 1024).toFixed(1)}KB)`);
+      return send(res, 201, publicEntry(entry));
+    }
+
+    // 개별 삭제 (관리자)
+    if (req.method === 'DELETE' && p.startsWith('/api/signatures/')) {
+      if (!isAdmin(req, url)) return send(res, 401, { error: 'PIN이 필요합니다' });
+      const id = decodeURIComponent(p.slice('/api/signatures/'.length));
+      const idx = entries.findIndex((e) => e.id === id);
+      if (idx === -1) return send(res, 404, { error: 'not found' });
+      const [e] = entries.splice(idx, 1);
+      saveIndex();
+      // 파일은 휴지통 폴더로 이동(실수 복구용)
+      const trash = path.join(DATA_DIR, 'trash');
+      fs.mkdirSync(trash, { recursive: true });
+      try { fs.renameSync(path.join(SIG_DIR, e.file), path.join(trash, e.file)); } catch (_) {}
+      broadcast('remove', { id });
+      return send(res, 200, { ok: true });
+    }
+
+    // 관리자 명령: 화면 비우기 / 다시 띄우기
+    if (req.method === 'POST' && p === '/api/control') {
+      if (!isAdmin(req, url)) return send(res, 401, { error: 'PIN이 필요합니다' });
+      const body = JSON.parse((await readBody(req)) || '{}');
+      const allowed = ['clear-screen', 'reload-all', 'replay'];
+      if (!allowed.includes(body.action)) return send(res, 400, { error: 'unknown action' });
+      broadcast('control', { action: body.action, id: body.id || null });
+      return send(res, 200, { ok: true });
+    }
+
+    if (req.method === 'GET' && p === '/api/info') {
+      return send(res, 200, { addresses: lanAddresses(), port: PORT, count: entries.length, pin: !!ADMIN_PIN });
+    }
+
+    // 정적 파일 (public 폴더)
+    if (req.method === 'GET') {
+      const safe = path.normalize(p).replace(/^([/\\])+/, '');
+      const fp = path.join(PUBLIC_DIR, safe);
+      if (!fp.startsWith(PUBLIC_DIR)) return send(res, 403, 'Forbidden', 'text/plain');
+      return serveFile(res, fp);
+    }
+
+    send(res, 404, { error: 'not found' });
+  } catch (err) {
+    console.error(err);
+    send(res, 400, { error: String(err.message || err) });
+  }
+});
+
+server.listen(PORT, '0.0.0.0', () => {
+  const ips = lanAddresses();
+  const line = '─'.repeat(56);
+  console.log(line);
+  console.log(' 손글씨 방명록 서버가 켜졌습니다');
+  console.log(line);
+  if (ips.length === 0) console.log(' ⚠ 네트워크 연결이 없습니다. 공유기에 연결했는지 확인하세요.');
+  for (const ip of ips) {
+    console.log(` 태블릿(작성):  http://${ip}:${PORT}/pad`);
+    console.log(` LED(송출):     http://${ip}:${PORT}/display`);
+    console.log(` 관리자:        http://${ip}:${PORT}/admin`);
+    console.log('');
+  }
+  console.log(` 저장 위치: ${SIG_DIR}`);
+  console.log(` 현재 저장된 방명록: ${entries.length}개`);
+  if (ADMIN_PIN) console.log(' 관리자 PIN 보호: 켜짐');
+  console.log(line);
+});

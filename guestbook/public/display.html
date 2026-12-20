@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>방명록 LED 송출</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; cursor: none; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+  #title { position: fixed; left: 0; right: 0; top: 4vh; text-align: center; pointer-events: none; z-index: 2;
+    font-family: -apple-system, "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", "Malgun Gothic", sans-serif;
+    font-weight: 800; letter-spacing: -0.02em; font-size: 5vh; color: rgba(255,255,255,0.9);
+    text-shadow: 0 0 2vh rgba(255,200,140,0.6); }
+  #title:empty { display: none; }
+  #help { position: fixed; left: 16px; bottom: 16px; z-index: 3; color: #ccc; font: 13px/1.6 sans-serif; background: rgba(0,0,0,.7); padding: 10px 14px; border-radius: 10px; border: 1px solid #333; cursor: default; }
+  #help.hidden { display: none; }
+  #offline { position: fixed; right: 14px; bottom: 12px; width: 10px; height: 10px; border-radius: 50%; background: #f44; z-index: 3; display: none; box-shadow: 0 0 8px #f44; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="title"></div>
+<div id="offline" title="서버 연결 끊김 — 자동 재연결 중"></div>
+<div id="help" class="hidden">
+  <b>LED 송출 화면 단축키</b><br>
+  F : 전체화면 &nbsp; H : 도움말 숨기기/보이기<br>
+  T : 새 글 테스트(가짜 손글씨) &nbsp; C : 화면 비우기 &nbsp; R : 전체 다시 불러오기
+</div>
+<script>
+(() => {
+  // ================= 설정 (URL 파라미터로 변경 가능) =================
+  // 예: /display?max=40&speed=1.2&size=1&bg=aurora&title=결혼을 축하합니다
+  const qs = new URLSearchParams(location.search);
+  const num = (k, d) => (qs.has(k) && !isNaN(+qs.get(k)) ? +qs.get(k) : d);
+  const CFG = {
+    max: num('max', 30),           // 동시에 떠 있는 최대 개수 (초과 시 오래된 것부터 서서히 사라짐)
+    speed: num('speed', 1),        // 떠다니는 속도 배율
+    size: num('size', 1),          // 글씨 크기 배율
+    glow: num('glow', 1),          // 빛 번짐 세기 (0 = 끔)
+    hold: num('hold', 4.5),        // 새 글이 중앙에 크게 머무는 시간(초)
+    bg: qs.get('bg') || 'aurora',  // aurora | stars | black
+    title: qs.get('title') || '',
+  };
+  document.getElementById('title').textContent = CFG.title;
+
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  let W = 0, H = 0, dpr = 1;
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+    initStars();
+  }
+  window.addEventListener('resize', resize);
+
+  // ================= 부드러운 노이즈 (자연스러운 부유 움직임) =================
+  // 서로 다른 주기의 사인파 합성 → 반복이 거의 느껴지지 않는 유기적 흐름
+  function drift(t, seed) {
+    return Math.sin(t * 0.21 + seed) * 0.5 + Math.sin(t * 0.137 + seed * 2.3) * 0.3 + Math.sin(t * 0.071 + seed * 4.1) * 0.2;
+  }
+
+  // ================= 배경 =================
+  let stars = [];
+  function initStars() {
+    const n = CFG.bg === 'black' ? 0 : Math.round((W * H) / 9000);
+    stars = Array.from({ length: n }, () => ({
+      x: Math.random() * W, y: Math.random() * H, r: Math.random() * 1.4 + 0.3,
+      a: Math.random() * 0.6 + 0.2, tw: Math.random() * 2 + 0.5, ph: Math.random() * 6.28, vy: -(Math.random() * 6 + 2),
+    }));
+  }
+  function drawBackground(t, dt) {
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, W, H);
+    if (CFG.bg === 'aurora') {
+      const blobs = [
+        { c: '90,60,255', x: 0.25 + 0.12 * Math.sin(t * 0.05), y: 0.75 + 0.08 * Math.cos(t * 0.04), r: 0.65 },
+        { c: '255,90,170', x: 0.78 + 0.1 * Math.cos(t * 0.045), y: 0.3 + 0.1 * Math.sin(t * 0.06), r: 0.55 },
+        { c: '40,200,255', x: 0.55 + 0.15 * Math.sin(t * 0.03 + 2), y: 0.95, r: 0.6 },
+      ];
+      ctx.globalCompositeOperation = 'lighter';
+      for (const b of blobs) {
+        const R = Math.max(W, H) * b.r;
+        const g = ctx.createRadialGradient(b.x * W, b.y * H, 0, b.x * W, b.y * H, R);
+        g.addColorStop(0, `rgba(${b.c},0.16)`);
+        g.addColorStop(1, `rgba(${b.c},0)`);
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, W, H);
+      }
+      ctx.globalCompositeOperation = 'source-over';
+    }
+    for (const s of stars) {
+      s.y += s.vy * dt * CFG.speed;
+      if (s.y < -2) { s.y = H + 2; s.x = Math.random() * W; }
+      ctx.globalAlpha = s.a * (0.6 + 0.4 * Math.sin(t * s.tw + s.ph));
+      ctx.fillStyle = '#fff';
+      ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 6.283); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // ================= 반짝이 파티클 =================
+  const sparks = [];
+  function burst(x, y, color, n = 70) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, v = 80 + Math.random() * 380;
+      sparks.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 60, life: 1, decay: 0.5 + Math.random() * 0.7, r: 1 + Math.random() * 2.5, color: Math.random() < 0.5 ? color : '#ffffff' });
+    }
+  }
+  function drawSparks(dt) {
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = sparks.length - 1; i >= 0; i--) {
+      const p = sparks[i];
+      p.vx *= 1 - 1.8 * dt; p.vy = p.vy * (1 - 1.8 * dt) + 40 * dt;
+      p.x += p.vx * dt; p.y += p.vy * dt; p.life -= p.decay * dt;
+      if (p.life <= 0) { sparks.splice(i, 1); continue; }
+      ctx.globalAlpha = p.life;
+      ctx.fillStyle = p.color;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r * (0.5 + p.life), 0, 6.283); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  // ================= 떠다니는 방명록 =================
+  // 각 방명록은 깊이(z)를 가짐: 가까울수록 크고 밝고 빠르게, 멀수록 작고 흐릿하게 → 공중에 떠 있는 입체감
+  const items = new Map();
+  const glowCache = new Map();
+
+  // 글씨 이미지에 빛 번짐(글로우)을 미리 입혀 둔 비트맵을 만들어 두면 매 프레임 비용이 줄어듭니다
+  function makeSprite(img, color) {
+    const maxSide = 900;
+    const s = Math.min(1, maxSide / Math.max(img.width, img.height));
+    const w = Math.max(1, Math.round(img.width * s)), h = Math.max(1, Math.round(img.height * s));
+    const pad = Math.round(Math.max(w, h) * 0.08) + 20;
+    const c = document.createElement('canvas');
+    c.width = w + pad * 2; c.height = h + pad * 2;
+    const g = c.getContext('2d');
+    if (CFG.glow > 0) {
+      g.shadowColor = color;
+      g.shadowBlur = 26 * CFG.glow;
+      g.drawImage(img, pad, pad, w, h);
+      g.shadowBlur = 10 * CFG.glow;
+      g.drawImage(img, pad, pad, w, h);
+      g.shadowBlur = 0;
+    }
+    g.drawImage(img, pad, pad, w, h);
+    return { canvas: c, pad, w, h };
+  }
+
+  function baseWidth(sprite) {
+    // 화면 크기 대비 글씨 기준 폭. 세로로 긴 글씨는 높이 기준으로 제한
+    const target = Math.min(W, H * 1.6) * 0.22 * CFG.size;
+    const byH = (H * 0.24 * CFG.size) * (sprite.w / sprite.h);
+    return Math.min(target, byH);
+  }
+
+  function pickSpot() {
+    // 다른 글들과 최대한 겹치지 않는 위치를 몇 번 시도해서 고름
+    let best = null, bestD = -1;
+    for (let k = 0; k < 14; k++) {
+      const x = W * (0.1 + Math.random() * 0.8), y = H * (0.14 + Math.random() * 0.74);
+      let d = Infinity;
+      for (const it of items.values()) if (it.state !== 'leaving') d = Math.min(d, Math.hypot(it.hx - x, it.hy - y));
+      if (d > bestD) { bestD = d; best = { x, y }; }
+    }
+    return best;
+  }
+
+  function addItem(entry, { featured, born }) {
+    if (items.has(entry.id)) return;
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => {
+      if (items.has(entry.id)) return;
+      const sprite = makeSprite(img, entry.color || '#ffffff');
+      const spot = pickSpot();
+      const z = 0.45 + Math.random() * 0.55; // 0.45(멀리) ~ 1(가까이)
+      const now = performance.now() / 1000;
+      const it = {
+        id: entry.id, sprite, z, color: entry.color || '#fff',
+        hx: spot.x, hy: spot.y,            // 떠다닐 '집' 위치
+        seed: Math.random() * 1000,
+        vx: (Math.random() - 0.5) * 14, vy: -(4 + Math.random() * 8), // 아주 느린 상승 기류
+        rot0: (Math.random() - 0.5) * 0.12,
+        born: born ?? now,
+        alpha: 0,
+        state: featured ? 'featured' : 'floating',
+        stateAt: now,
+        x: featured ? W / 2 : spot.x, y: featured ? H / 2 : spot.y,
+        scale: featured ? 0 : 1,
+      };
+      items.set(entry.id, it);
+      if (featured) {
+        burst(W / 2, H / 2, it.color, 90);
+        // 같은 순간 여러 개가 들어오면 중앙에서 겹치지 않도록 이전 주인공은 바로 자리로 보냄
+        for (const o of items.values()) if (o !== it && o.state === 'featured') { o.state = 'settling'; o.stateAt = now; o.sx = o.x; o.sy = o.y; o.sw = (o.w || 0) * o.scale || null; }
+      }
+      trim();
+    };
+    img.src = entry.url;
+  }
+
+  function trim() {
+    const alive = [...items.values()].filter(i => i.state !== 'leaving').sort((a, b) => a.born - b.born);
+    const extra = alive.length - CFG.max;
+    for (let i = 0; i < extra; i++) { alive[i].state = 'leaving'; alive[i].stateAt = performance.now() / 1000; }
+  }
+
+  const ease = (x) => 1 - Math.pow(1 - Math.min(1, Math.max(0, x)), 3);
+  const easeBack = (x) => { x = Math.min(1, Math.max(0, x)); const c = 1.7; return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); };
+
+  function updateAndDraw(t, dt) {
+    // 깊이 순으로 정렬: 먼 것을 먼저 그려야 가까운 것이 위에 겹침
+    const list = [...items.values()].sort((a, b) => (a.state === 'featured') - (b.state === 'featured') || a.z - b.z);
+    for (const it of list) {
+      const age = t - it.stateAt;
+      const sp = CFG.speed;
+
+      // 집 위치가 천천히 흘러감 (상승 기류 + 좌우 바람), 화면 밖으로 나가면 반대편에서 다시 등장
+      it.hx += (it.vx * it.z + drift(t * 0.5 * sp, it.seed) * 10) * dt * sp;
+      it.hy += it.vy * it.z * dt * sp;
+      const bw = baseWidth(it.sprite) * (0.55 + it.z * 0.6);
+      const margin = bw * 0.6;
+      if (it.hy < -margin) it.hy = H + margin;
+      if (it.hx < -margin) it.hx = W + margin;
+      if (it.hx > W + margin) it.hx = -margin;
+
+      // 둥실둥실: 위치 흔들림 + 살짝 기울어짐 + 숨쉬듯 크기 변화
+      const amp = 22 + 30 * it.z;
+      const fx = it.hx + drift(t * 0.9 * sp, it.seed) * amp;
+      const fy = it.hy + drift(t * 1.1 * sp, it.seed + 50) * amp * 0.8;
+      const bob = 1 + Math.sin(t * 0.8 * sp + it.seed) * 0.03;
+      const rot = it.rot0 + drift(t * 0.7 * sp, it.seed + 99) * 0.08;
+
+      let x = fx, y = fy, scale = bob, alpha = 1, w = bw;
+
+      if (it.state === 'featured') {
+        // 새 글: 중앙에 크게 '뿅' 등장 → 잠시 머묾
+        const big = Math.min(W * 0.62, H * 0.62 * (it.sprite.w / it.sprite.h));
+        w = big;
+        const k = easeBack(age / 0.9);
+        scale = k * (1 + Math.sin(t * 1.4) * 0.015);
+        x = W / 2 + Math.sin(t * 0.9) * W * 0.01;
+        y = H / 2 + Math.sin(t * 1.2) * H * 0.012;
+        alpha = Math.min(1, age / 0.4);
+        it.x = x; it.y = y; it.scale = scale; it.w = w;
+        if (age > CFG.hold) { it.state = 'settling'; it.stateAt = t; it.sx = x; it.sy = y; it.sw = w * scale; }
+      } else if (it.state === 'settling') {
+        // 중앙 → 떠다니는 자리로 부드럽게 날아감
+        const k = ease(age / 2.2);
+        const fromW = it.sw || bw;
+        x = it.sx + (fx - it.sx) * k;
+        y = it.sy + (fy - it.sy) * k - Math.sin(k * Math.PI) * H * 0.08;
+        w = fromW + (bw - fromW) * k;
+        scale = 1;
+        if (k >= 1) { it.state = 'floating'; it.stateAt = t; }
+      } else if (it.state === 'floating') {
+        alpha = Math.min(1, age / 1.5); // 처음 불러온 글은 서서히 나타남
+      } else if (it.state === 'leaving') {
+        alpha = 1 - age / 2.5;
+        scale = bob * (1 - age * 0.08);
+        y -= age * 30;
+        if (alpha <= 0) { items.delete(it.id); continue; }
+      }
+
+      // 깊이감: 먼 것은 투명하게
+      const depthAlpha = it.state === 'featured' || it.state === 'settling' ? 1 : 0.45 + it.z * 0.55;
+      const sp2 = it.sprite;
+      const drawW = w * scale;
+      const k2 = drawW / sp2.w;
+      const cw = sp2.canvas.width * k2, ch = sp2.canvas.height * k2;
+
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, alpha * depthAlpha);
+      ctx.translate(x, y);
+      ctx.rotate(it.state === 'featured' ? Math.sin(t * 0.8) * 0.02 : rot);
+      ctx.drawImage(sp2.canvas, -cw / 2, -ch / 2, cw, ch);
+      ctx.restore();
+
+      it.x = x; it.y = y;
+    }
+  }
+
+  // ================= 메인 루프 =================
+  let last = performance.now() / 1000;
+  function frame() {
+    const t = performance.now() / 1000;
+    const dt = Math.min(0.05, t - last);
+    last = t;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawBackground(t, dt);
+    updateAndDraw(t, dt);
+    drawSparks(dt);
+    requestAnimationFrame(frame);
+  }
+
+  // ================= 서버 연결 =================
+  async function loadAll() {
+    try {
+      const r = await fetch('/api/signatures', { cache: 'no-store' });
+      const list = await r.json();
+      const now = performance.now() / 1000;
+      // 최근 max개만 떠다니게
+      list.slice(-CFG.max).forEach((e, i, arr) => addItem(e, { featured: false, born: now - (arr.length - i) }));
+    } catch (e) { console.warn(e); }
+  }
+
+  function clearScreen() {
+    const now = performance.now() / 1000;
+    for (const it of items.values()) { it.state = 'leaving'; it.stateAt = now; }
+  }
+
+  const offline = document.getElementById('offline');
+  function connect() {
+    const es = new EventSource('/api/events');
+    es.addEventListener('open', () => { offline.style.display = 'none'; });
+    es.addEventListener('error', () => { offline.style.display = 'block'; });
+    es.addEventListener('signature', (ev) => addItem(JSON.parse(ev.data), { featured: true }));
+    es.addEventListener('remove', (ev) => {
+      const { id } = JSON.parse(ev.data);
+      const it = items.get(id);
+      if (it) { it.state = 'leaving'; it.stateAt = performance.now() / 1000; }
+    });
+    es.addEventListener('control', (ev) => {
+      const { action, id } = JSON.parse(ev.data);
+      if (action === 'clear-screen') clearScreen();
+      if (action === 'reload-all') { items.clear(); loadAll(); }
+      if (action === 'replay' && id) {
+        const it = items.get(id);
+        if (it) items.delete(id);
+        fetch('/api/signatures').then(r => r.json()).then(list => {
+          const e = list.find(x => x.id === id);
+          if (e) addItem(e, { featured: true });
+        });
+      }
+    });
+  }
+
+  // ================= 키보드 =================
+  const help = document.getElementById('help');
+  function fakeSignature() {
+    // 테스트용: 임의의 곡선 손글씨 생성
+    const c = document.createElement('canvas'); c.width = 700; c.height = 260;
+    const g = c.getContext('2d');
+    const colors = ['#ffffff', '#ffd36b', '#ff8fc8', '#7fd8ff', '#8affc1', '#c4a0ff'];
+    const col = colors[Math.floor(Math.random() * colors.length)];
+    g.strokeStyle = col; g.lineWidth = 9; g.lineCap = g.lineJoin = 'round';
+    g.beginPath();
+    let x = 40, y = 130; g.moveTo(x, y);
+    for (let i = 0; i < 14; i++) {
+      const nx = x + 40 + Math.random() * 10, ny = 60 + Math.random() * 140;
+      g.bezierCurveTo(x + 15, y - 80, nx - 15, ny + 80, nx, ny); x = nx; y = ny;
+    }
+    g.stroke();
+    return { id: 'test-' + Math.random().toString(36).slice(2), url: c.toDataURL(), color: col };
+  }
+  window.addEventListener('keydown', (e) => {
+    const k = e.key.toLowerCase();
+    if (k === 'f') { if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {}); else document.exitFullscreen(); }
+    if (k === 'h' || k === '?') help.classList.toggle('hidden');
+    if (k === 't') addItem(fakeSignature(), { featured: true });
+    if (k === 'c') clearScreen();
+    if (k === 'r') { items.clear(); loadAll(); }
+  });
+  // 마우스를 움직이면 잠깐 커서/도움말 표시
+  let mouseTimer;
+  window.addEventListener('mousemove', () => {
+    document.body.style.cursor = 'default';
+    clearTimeout(mouseTimer);
+    mouseTimer = setTimeout(() => { document.body.style.cursor = 'none'; }, 2000);
+  });
+  window.addEventListener('dblclick', () => { if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {}); });
+
+  resize();
+  loadAll();
+  connect();
+  requestAnimationFrame(frame);
+  if (qs.get('demo')) { let n = +qs.get('demo') || 8; const iv = setInterval(() => { addItem(fakeSignature(), { featured: n < 3 }); if (--n <= 0) clearInterval(iv); }, 400); }
+})();
+</script>
+</body>
+</html>

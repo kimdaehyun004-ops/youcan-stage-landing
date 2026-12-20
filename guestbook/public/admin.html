@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>방명록 관리자</title>
+<style>
+  body { margin: 0; background: #0d0d14; color: #eee; font-family: -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif; }
+  header { position: sticky; top: 0; z-index: 2; background: #0d0d14ee; backdrop-filter: blur(6px); padding: 16px 20px; border-bottom: 1px solid #222; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  h1 { font-size: 20px; margin: 0 12px 0 0; }
+  button { background: #1d1d2a; color: #eee; border: 1px solid #333; border-radius: 10px; padding: 9px 14px; font-size: 14px; cursor: pointer; font-family: inherit; }
+  button:hover { border-color: #666; }
+  button.danger { border-color: #6a2a35; color: #ff9aac; }
+  .count { color: #999; font-size: 14px; }
+  .links { padding: 12px 20px; color: #aaa; font-size: 14px; line-height: 1.8; border-bottom: 1px solid #1a1a24; }
+  .links code { background: #1a1a26; padding: 2px 8px; border-radius: 6px; color: #ffd98a; user-select: all; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; padding: 20px; }
+  .card { background: #13131d; border: 1px solid #23232f; border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; }
+  .card.new { animation: pop 1.2s ease; }
+  @keyframes pop { 0% { box-shadow: 0 0 0 3px #ffd36b; } 100% { box-shadow: 0 0 0 0 transparent; } }
+  .thumb { height: 150px; background: #050509; display: grid; place-items: center; padding: 10px; }
+  .thumb img { max-width: 100%; max-height: 100%; }
+  .meta { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; font-size: 12px; color: #888; gap: 6px; }
+  .meta button { padding: 5px 9px; font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>방명록 관리자</h1>
+  <span class="count" id="count"></span>
+  <span style="flex:1"></span>
+  <button id="clear">LED 화면 비우기</button>
+  <button id="reload">LED 전체 다시 불러오기</button>
+</header>
+<div class="links" id="links"></div>
+<div class="grid" id="grid"></div>
+<script>
+(() => {
+  let pin = new URLSearchParams(location.search).get('pin') || sessionStorage.getItem('gb-pin') || '';
+  const headers = () => ({ 'Content-Type': 'application/json', 'X-Admin-Pin': pin });
+  async function call(url, opts) {
+    let r = await fetch(url, { ...opts, headers: headers() });
+    if (r.status === 401) {
+      pin = prompt('관리자 PIN을 입력하세요') || '';
+      sessionStorage.setItem('gb-pin', pin);
+      r = await fetch(url, { ...opts, headers: headers() });
+    }
+    if (!r.ok) alert('실패: ' + (await r.text()));
+    return r;
+  }
+
+  const grid = document.getElementById('grid');
+  const fmt = (iso) => new Date(iso).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  function card(e, isNew) {
+    const d = document.createElement('div');
+    d.className = 'card' + (isNew ? ' new' : '');
+    d.dataset.id = e.id;
+    d.innerHTML = `<div class="thumb"><img loading="lazy" alt=""></div>
+      <div class="meta"><span></span><span><button data-a="replay">다시 띄우기</button> <button class="danger" data-a="del">삭제</button></span></div>`;
+    d.querySelector('img').src = e.url;
+    d.querySelector('.meta span').textContent = fmt(e.createdAt);
+    d.querySelector('[data-a=replay]').onclick = () => call('/api/control', { method: 'POST', body: JSON.stringify({ action: 'replay', id: e.id }) });
+    d.querySelector('[data-a=del]').onclick = async () => {
+      if (!confirm('이 방명록을 삭제할까요? (LED 화면에서도 사라집니다)')) return;
+      const r = await call('/api/signatures/' + encodeURIComponent(e.id), { method: 'DELETE' });
+      if (r.ok) d.remove(), updateCount();
+    };
+    return d;
+  }
+  const updateCount = () => { document.getElementById('count').textContent = `총 ${grid.children.length}개`; };
+
+  async function load() {
+    const list = await (await fetch('/api/signatures')).json();
+    grid.innerHTML = '';
+    list.slice().reverse().forEach(e => grid.appendChild(card(e)));
+    updateCount();
+    const info = await (await fetch('/api/info')).json();
+    document.getElementById('links').innerHTML = info.addresses.map(ip =>
+      `태블릿: <code>http://${ip}:${info.port}/pad</code> &nbsp; LED: <code>http://${ip}:${info.port}/display</code>`).join('<br>') || '네트워크 주소를 찾지 못했습니다';
+  }
+
+  const es = new EventSource('/api/events');
+  es.addEventListener('signature', ev => { grid.prepend(card(JSON.parse(ev.data), true)); updateCount(); });
+  es.addEventListener('remove', ev => { const { id } = JSON.parse(ev.data); grid.querySelector(`[data-id="${CSS.escape(id)}"]`)?.remove(); updateCount(); });
+
+  document.getElementById('clear').onclick = () => call('/api/control', { method: 'POST', body: JSON.stringify({ action: 'clear-screen' }) });
+  document.getElementById('reload').onclick = () => call('/api/control', { method: 'POST', body: JSON.stringify({ action: 'reload-all' }) });
+  load();
+})();
+</script>
+</body>
+</html>

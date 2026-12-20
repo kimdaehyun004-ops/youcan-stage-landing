@@ -1,0 +1,8 @@
+{
+  "name": "youcan-guestbook",
+  "private": true,
+  "version": "1.0.0",
+  "description": "태블릿 손글씨 방명록 → LED 화면 부유 송출 (로컬 공유기 전용, 외부 패키지 없음)",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
+}

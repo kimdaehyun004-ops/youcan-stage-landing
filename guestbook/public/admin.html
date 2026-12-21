@@ -191,11 +191,19 @@
   <div class="devs" id="devs"></div>
 </section>
 <details class="bgpanel" id="bgBox">
-  <summary>🖼 LED 배경 이미지 · 타이틀 영역 <span id="bgState" style="color:#888;font-weight:400"></span></summary>
+  <summary>🖼 LED 배경 · 타이틀 이미지 <span id="bgState" style="color:#888;font-weight:400"></span></summary>
   <div class="bgbody">
-    <div class="bgprev" id="bgPrev"><div class="zone" id="bgZone"><span id="bgZoneLbl"></span></div><div class="empty" id="bgEmpty">배경 이미지가 없습니다<br>(기본 우주 배경 사용 중)</div></div>
+    <div class="bgprev" id="bgPrev"><img id="ttlPrev" alt="" style="position:absolute;left:50%;top:3%;transform:translateX(-50%);max-width:92%;display:none"><div class="zone" id="bgZone"><span id="bgZoneLbl"></span></div><div class="empty" id="bgEmpty">배경 이미지가 없습니다<br>(기본 우주 배경 사용 중)</div></div>
     <div class="bgctl">
-      <div class="row">
+      <div class="row"><b style="color:#fff">타이틀 (투명 PNG)</b>
+        <button type="button" id="ttlPick">📤 타이틀 PNG 올리기</button>
+        <input type="file" id="ttlFile" accept="image/png,image/webp" hidden>
+        <button type="button" id="ttlRemove">타이틀 빼기</button>
+      </div>
+      <div class="row">타이틀 크기 (화면 높이의 <b id="ttlVal">18</b>%)
+        <input type="range" id="ttlSize" min="5" max="45" step="1">
+      </div>
+      <div class="row"><b style="color:#fff">배경 전체 이미지</b>
         <label class="btnlike"><button type="button" id="bgPick">📤 배경 이미지 올리기</button></label>
         <input type="file" id="bgFile" accept="image/png,image/jpeg,image/webp" hidden>
         <button type="button" id="bgRemove">배경 없애기</button>
@@ -208,7 +216,8 @@
         <input type="range" id="safeTop" min="0" max="60" step="1">
         <button type="button" id="bgGuide">LED에 선 표시</button>
       </div>
-      <div class="hint">· 빨간 빗금 부분에는 응원 문구가 들어가지 않습니다. 배경 이미지의 타이틀이 가려지지 않게 조절하세요.<br>
+      <div class="hint">· <b>타이틀 PNG</b>: 움직이는 우주 배경은 그대로 두고 위쪽 가운데에 타이틀만 얹습니다. 타이틀 아래까지 응원 문구가 들어가지 않게 자동으로 맞춰집니다.<br>
+        · 빨간 빗금 부분에는 응원 문구가 들어가지 않습니다. 배경 이미지의 타이틀이 가려지지 않게 조절하세요.<br>
         · 배경 이미지를 쓰면 LED 화면의 글자 타이틀은 숨겨집니다 (이미지 속 타이틀 사용).<br>
         · 권장: LED 화면과 같은 비율(보통 16:9), 가로 1920~3840px. 큰 이미지는 자동으로 줄여서 올립니다.<br>
         · 미리보기는 16:9 기준입니다. 실제 LED 비율이 다르면 LED 화면에서 <b>선 표시</b>로 확인하세요.</div>
@@ -413,7 +422,15 @@
     const top = previewTop ?? settings.safeTop ?? 0;
     bgPrev.style.backgroundImage = settings.bgImage ? `url("${settings.bgImage}")` : '';
     bgPrev.classList.toggle('contain', settings.bgFit === 'contain');
-    document.getElementById('bgEmpty').style.display = settings.bgImage ? 'none' : '';
+    document.getElementById('bgEmpty').style.display = settings.bgImage || settings.titleImage ? 'none' : '';
+    if (!settings.bgImage) bgPrev.style.backgroundImage = 'radial-gradient(circle at 25% 75%, #2a1f66 0, transparent 55%), radial-gradient(circle at 78% 30%, #5a1f4a 0, transparent 50%)';
+    const tp = document.getElementById('ttlPrev');
+    tp.style.display = settings.titleImage ? '' : 'none';
+    if (settings.titleImage && tp.getAttribute('src') !== settings.titleImage) tp.src = settings.titleImage;
+    tp.style.height = (settings.titleSize || 18) + '%';
+    document.getElementById('ttlRemove').disabled = !settings.titleImage;
+    document.getElementById('ttlVal').textContent = settings.titleSize || 18;
+    if (document.activeElement !== document.getElementById('ttlSize')) document.getElementById('ttlSize').value = settings.titleSize || 18;
     document.getElementById('bgRemove').disabled = !settings.bgImage;
     document.getElementById('bgZone').style.height = top + '%';
     document.getElementById('bgZone').style.display = top ? '' : 'none';
@@ -421,7 +438,7 @@
     document.getElementById('safeVal').textContent = top;
     if (previewTop == null) safeEl.value = top;
     document.querySelectorAll('.bgctl .fit').forEach(b => b.classList.toggle('on', b.dataset.fit === (settings.bgFit || 'cover')));
-    document.getElementById('bgState').textContent = settings.bgImage ? `(사용 중 · 타이틀 영역 ${settings.safeTop || 0}%)` : '(기본 우주 배경)';
+    document.getElementById('bgState').textContent = (settings.bgImage ? '(배경 이미지' : '(기본 우주 배경') + (settings.titleImage ? ' + 타이틀 PNG' : '') + (settings.safeTop ? ` · 문구 금지 영역 ${settings.safeTop}%)` : ')');
   }
   // 큰 이미지는 브라우저에서 줄여서 JPG로 (업로드 빠르게, 서버 용량 제한 안쪽으로)
   function shrink(file) {
@@ -456,6 +473,54 @@
     } catch (e) { alert(e.message); }
     btn.disabled = false; btn.textContent = '📤 배경 이미지 올리기';
   };
+  // 타이틀 PNG: 투명 배경을 살려야 하므로 PNG 그대로 (너무 크면 가로 3000px로 줄임)
+  function shrinkPng(file) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const im = new Image();
+      im.onload = () => {
+        const k = Math.min(1, 3000 / im.width, 1200 / im.height);
+        const c = document.createElement('canvas');
+        c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+        c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        resolve(c.toDataURL('image/png'));
+      };
+      im.onerror = () => { URL.revokeObjectURL(url); reject(new Error('이미지를 읽을 수 없습니다')); };
+      im.src = url;
+    });
+  }
+  document.getElementById('ttlPick').onclick = () => document.getElementById('ttlFile').click();
+  document.getElementById('ttlFile').onchange = async (ev) => {
+    const f = ev.target.files[0]; ev.target.value = '';
+    if (!f) return;
+    const btn = document.getElementById('ttlPick'); btn.disabled = true; btn.textContent = '올리는 중…';
+    try {
+      const r = await post('/api/title-image', { image: await shrinkPng(f) });
+      if (r.ok) { settings = await r.json(); paintBg(); }
+    } catch (e) { alert(e.message); }
+    btn.disabled = false; btn.textContent = '📤 타이틀 PNG 올리기';
+  };
+  document.getElementById('ttlRemove').onclick = async () => {
+    if (!confirm('타이틀 이미지를 뺄까요?')) return;
+    const r = await call('/api/title-image', { method: 'DELETE' });
+    if (r.ok) { settings = await r.json(); paintBg(); }
+  };
+  const ttlSize = document.getElementById('ttlSize');
+  ttlSize.oninput = () => {
+    document.getElementById('ttlVal').textContent = ttlSize.value;
+    document.getElementById('ttlPrev').style.height = ttlSize.value + '%';
+    if (settings.titleImage) paintBgZone(Math.min(70, 6 + +ttlSize.value));
+  };
+  ttlSize.onchange = async () => {
+    const r = await post('/api/settings', { titleSize: +ttlSize.value });
+    if (r.ok) { settings = await r.json(); paintBg(); }
+  };
+  function paintBgZone(top) {
+    document.getElementById('bgZone').style.height = top + '%';
+    document.getElementById('bgZone').style.display = top ? '' : 'none';
+    document.getElementById('safeVal').textContent = top;
+  }
   document.getElementById('bgRemove').onclick = async () => {
     if (!confirm('배경 이미지를 없애고 기본 우주 배경으로 돌아갈까요?')) return;
     const r = await call('/api/background', { method: 'DELETE' });

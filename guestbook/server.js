@@ -291,10 +291,16 @@ let settings = {
   bgImage: '',         // LED 배경 이미지 주소 ('' = 기본 우주 배경)
   bgFit: 'cover',      // 'cover' = 화면 꽉 채우기 / 'contain' = 이미지 전체 보이기
   safeTop: 0,          // 위에서 몇 %까지 글씨가 들어가지 않게 할지 (배경 이미지 속 타이틀 보호)
+  titleImage: '',      // 타이틀 이미지(투명 PNG) — 기본 우주 배경 위 상단 가운데에 얹음
+  titleSize: 18,       // 타이틀 이미지 높이 (화면 높이의 %)
 };
 try { Object.assign(settings, JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'))); } catch (_) {}
 // 서버가 초기화되어(무료 플랜 등) 배경 파일이 사라졌으면 설정도 비움
-if (settings.bgImage && settings.bgImage.startsWith('/bg/') && !fs.existsSync(path.join(BG_DIR, path.basename(settings.bgImage)))) settings.bgImage = '';
+for (const k of ['bgImage', 'titleImage']) {
+  if (settings[k] && settings[k].startsWith('/bg/') && !fs.existsSync(path.join(BG_DIR, path.basename(settings[k])))) settings[k] = '';
+}
+// 타이틀 이미지 아래까지를 '글씨가 들어가지 않는 영역'으로 (위 여백 3% + 타이틀 + 아래 여백 3%)
+const titleSafeTop = () => Math.min(70, 3 + settings.titleSize + 3);
 function saveSettings() { fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 1)); }
 // 온라인에서는 Wi-Fi 비밀번호를 관리자에게만 보여줌 (현장 공유기 모드에서는 QR 안내화면이 써야 하므로 그대로)
 function publicSettings(admin) {
@@ -376,21 +382,27 @@ const server = http.createServer(async (req, res) => {
       return serveFile(res, path.join(BG_DIR, name));
     }
 
-    // LED 배경 이미지 올리기 / 없애기 (관리자)
-    if (p === '/api/background' && (req.method === 'POST' || req.method === 'DELETE')) {
+    // LED 배경 이미지 / 타이틀 이미지 올리기 · 없애기 (관리자)
+    const upl = /^\/api\/(background|title-image)$/.exec(p);
+    if (upl && (req.method === 'POST' || req.method === 'DELETE')) {
       if (!adminGate(req, url, res)) return;
-      for (const f of fs.readdirSync(BG_DIR)) try { fs.unlinkSync(path.join(BG_DIR, f)); } catch (_) {}
+      const isTitle = upl[1] === 'title-image';
+      const prefix = isTitle ? 'title-' : 'bg-';
+      const key = isTitle ? 'titleImage' : 'bgImage';
+      for (const f of fs.readdirSync(BG_DIR)) if (f.startsWith(prefix)) try { fs.unlinkSync(path.join(BG_DIR, f)); } catch (_) {}
       if (req.method === 'DELETE') {
-        settings.bgImage = '';
+        settings[key] = '';
+        if (isTitle && !settings.bgImage) settings.safeTop = 0;
       } else {
         const body = JSON.parse(await readBody(req));
         const m = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(body.image || '');
         if (!m) return send(res, 400, { error: 'PNG·JPG·WEBP 이미지만 올릴 수 있습니다' });
         const ext = m[1] === 'jpeg' ? 'jpg' : m[1];
-        const name = 'bg-' + Date.now().toString(36) + '.' + ext;
+        const name = prefix + Date.now().toString(36) + '.' + ext;
         fs.writeFileSync(path.join(BG_DIR, name), Buffer.from(m[2], 'base64'));
-        settings.bgImage = '/bg/' + name;
-        if (!settings.safeTop) settings.safeTop = 22; // 처음 올리면 위쪽 22%를 타이틀 영역으로 비워둠
+        settings[key] = '/bg/' + name;
+        if (isTitle) settings.safeTop = titleSafeTop();          // 타이틀 아래까지 자동으로 비움
+        else if (!settings.safeTop) settings.safeTop = 22;       // 배경 속 타이틀용 기본값
       }
       saveSettings();
       broadcast('settings', settings);
@@ -646,6 +658,10 @@ const server = http.createServer(async (req, res) => {
       if (has('inkMode')) settings.inkMode = body.inkMode === 'single' ? 'single' : 'original';
       if (has('inkColor') && COLOR_RE.test(body.inkColor)) settings.inkColor = body.inkColor.toLowerCase();
       if (has('bgFit')) settings.bgFit = body.bgFit === 'contain' ? 'contain' : 'cover';
+      if (has('titleSize')) {
+        settings.titleSize = Math.max(5, Math.min(50, Math.round(Number(body.titleSize) || 18)));
+        if (settings.titleImage && !has('safeTop')) settings.safeTop = titleSafeTop();
+      }
       if (has('safeTop')) settings.safeTop = Math.max(0, Math.min(70, Math.round(Number(body.safeTop) || 0)));
       if (has('moderation')) settings.moderation = body.moderation === true;
       if (has('autoApproveSec')) settings.autoApproveSec = Math.max(0, Math.min(3600, Math.round(Number(body.autoApproveSec) || 0)));

@@ -83,8 +83,8 @@
 
   // ================= 배경 =================
   // 관리자가 올린 배경 이미지 + 위쪽 '타이틀 영역'(글씨가 들어가지 않는 부분)
-  const view = { bgImage: '', bgFit: 'cover', safeTop: 0 };
-  let bgImg = null;
+  const view = { bgImage: '', bgFit: 'cover', safeTop: 0, titleImage: '', titleSize: 18 };
+  let bgImg = null, titleImg = null;
   const topLimit = () => (H * (view.safeTop || 0)) / 100; // 이 y값 위로는 글씨를 그리지 않음
   function applyView(st) {
     const changedTop = (st.safeTop || 0) !== view.safeTop;
@@ -92,10 +92,17 @@
     view.safeTop = Math.max(0, Math.min(70, +st.safeTop || 0));
     if ((st.bgImage || '') !== view.bgImage) {
       view.bgImage = st.bgImage || '';
-      document.body.classList.toggle('hasbg', !!view.bgImage);
       if (!view.bgImage) bgImg = null;
       else { const im = new Image(); im.onload = () => { if (view.bgImage === st.bgImage) bgImg = im; }; im.src = view.bgImage; }
     }
+    view.titleSize = Math.max(5, Math.min(50, +st.titleSize || 18));
+    if ((st.titleImage || '') !== view.titleImage) {
+      view.titleImage = st.titleImage || '';
+      if (!view.titleImage) titleImg = null;
+      else { const im = new Image(); im.onload = () => { if (view.titleImage === st.titleImage) titleImg = im; }; im.src = view.titleImage; }
+    }
+    // 배경 이미지나 타이틀 이미지를 쓰면 글자 타이틀은 숨김
+    document.body.classList.toggle('hasbg', !!(view.bgImage || view.titleImage));
     if (changedTop) { relocateAll(); showGuide(4); }
   }
   const guideEl = document.getElementById('guide');
@@ -114,6 +121,14 @@
       x: Math.random() * W, y: Math.random() * H, r: Math.random() * 1.4 + 0.3,
       a: Math.random() * 0.6 + 0.2, tw: Math.random() * 2 + 0.5, ph: Math.random() * 6.28, vy: -(Math.random() * 6 + 2),
     }));
+  }
+  // 타이틀 이미지: 상단 가운데, 아주 천천히 숨쉬듯 떠 있음
+  function drawTitleImage(t) {
+    if (!titleImg) return;
+    let h = (H * view.titleSize) / 100, w = h * (titleImg.width / titleImg.height);
+    if (w > W * 0.92) { w = W * 0.92; h = w * (titleImg.height / titleImg.width); }
+    const y = H * 0.03 + Math.sin(t * 0.6) * H * 0.004;
+    ctx.drawImage(titleImg, (W - w) / 2, y, w, h);
   }
   function drawBackground(t, dt) {
     ctx.fillStyle = '#000';
@@ -150,6 +165,7 @@
       ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 6.283); ctx.fill();
     }
     ctx.globalAlpha = 1;
+    drawTitleImage(t); // 별 위에 타이틀
   }
 
   // ================= 반짝이 파티클 =================

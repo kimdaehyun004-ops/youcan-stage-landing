@@ -27,10 +27,12 @@ const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const SIG_DIR = path.join(DATA_DIR, 'signatures'); // LED 송출용 (투명 배경 PNG)
 const IMG_DIR = path.join(DATA_DIR, 'images');      // 보관용 (어두운 배경 PNG, 사람이 보기 좋은 파일 이름) — 승인·거절·삭제와 상관없이 모두 보관
 const INDEX_FILE = path.join(DATA_DIR, 'index.json');
-const MAX_BODY = 8 * 1024 * 1024; // 8MB — 크롭된 PNG 한 장은 보통 수십 KB
+const BG_DIR = path.join(DATA_DIR, 'backgrounds'); // LED 배경 이미지 (관리자가 올림)
+const MAX_BODY = 12 * 1024 * 1024; // 8MB — 크롭된 PNG 한 장은 보통 수십 KB
 
 fs.mkdirSync(SIG_DIR, { recursive: true });
 fs.mkdirSync(IMG_DIR, { recursive: true });
+fs.mkdirSync(BG_DIR, { recursive: true });
 
 // 관리자 PIN: 다른 기기(태블릿·휴대폰)에서 관리자 기능을 쓰려면 필요. 송출 노트북 자신(localhost)은 PIN 없이 사용
 const PIN_FILE = path.join(DATA_DIR, 'admin-pin.txt');
@@ -128,6 +130,9 @@ const MIME = {
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
   '.json': 'application/json; charset=utf-8',
   '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.svg': 'image/svg+xml',
@@ -283,8 +288,14 @@ let settings = {
   autoSince: 0,        // 자동 송출을 켠 시각 — 그 전부터 기다리던 글도 이 시각부터 카운트 (한꺼번에 튀어나오지 않게)
   inkMode: 'original', // LED 글씨 색: 'original' = 쓴 색 그대로 / 'single' = 전부 inkColor 한 가지 색으로
   inkColor: '#ffd36b',
+  bgImage: '',         // LED 배경 이미지 주소 ('' = 기본 우주 배경)
+  bgFit: 'cover',      // 'cover' = 화면 꽉 채우기 / 'contain' = 이미지 전체 보이기
+  safeTop: 0,          // 위에서 몇 %까지 글씨가 들어가지 않게 할지 (배경 이미지 속 타이틀 보호)
 };
 try { Object.assign(settings, JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'))); } catch (_) {}
+// 서버가 초기화되어(무료 플랜 등) 배경 파일이 사라졌으면 설정도 비움
+if (settings.bgImage && settings.bgImage.startsWith('/bg/') && !fs.existsSync(path.join(BG_DIR, path.basename(settings.bgImage)))) settings.bgImage = '';
+function saveSettings() { fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 1)); }
 // 온라인에서는 Wi-Fi 비밀번호를 관리자에게만 보여줌 (현장 공유기 모드에서는 QR 안내화면이 써야 하므로 그대로)
 function publicSettings(admin) {
   if (admin || !ONLINE) return settings;
@@ -357,6 +368,33 @@ const server = http.createServer(async (req, res) => {
         'Cache-Control': 'no-store',
       });
       return res.end(zip);
+    }
+
+    if (req.method === 'GET' && p.startsWith('/bg/')) {
+      const name = path.basename(p);
+      if (!/^[\w-]+\.(jpg|png|webp)$/.test(name)) return send(res, 400, { error: 'bad name' });
+      return serveFile(res, path.join(BG_DIR, name));
+    }
+
+    // LED 배경 이미지 올리기 / 없애기 (관리자)
+    if (p === '/api/background' && (req.method === 'POST' || req.method === 'DELETE')) {
+      if (!adminGate(req, url, res)) return;
+      for (const f of fs.readdirSync(BG_DIR)) try { fs.unlinkSync(path.join(BG_DIR, f)); } catch (_) {}
+      if (req.method === 'DELETE') {
+        settings.bgImage = '';
+      } else {
+        const body = JSON.parse(await readBody(req));
+        const m = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(body.image || '');
+        if (!m) return send(res, 400, { error: 'PNG·JPG·WEBP 이미지만 올릴 수 있습니다' });
+        const ext = m[1] === 'jpeg' ? 'jpg' : m[1];
+        const name = 'bg-' + Date.now().toString(36) + '.' + ext;
+        fs.writeFileSync(path.join(BG_DIR, name), Buffer.from(m[2], 'base64'));
+        settings.bgImage = '/bg/' + name;
+        if (!settings.safeTop) settings.safeTop = 22; // 처음 올리면 위쪽 22%를 타이틀 영역으로 비워둠
+      }
+      saveSettings();
+      broadcast('settings', settings);
+      return send(res, 200, settings);
     }
 
     if (req.method === 'GET' && p.startsWith('/sig/')) {
@@ -496,7 +534,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && p === '/api/control') {
       if (!adminGate(req, url, res)) return;
       const body = JSON.parse((await readBody(req)) || '{}');
-      const allowed = ['clear-screen', 'reload-all', 'replay'];
+      const allowed = ['clear-screen', 'reload-all', 'replay', 'guide'];
       if (!allowed.includes(body.action)) return send(res, 400, { error: 'unknown action' });
       broadcast('control', { action: body.action, id: body.id || null });
       return send(res, 200, { ok: true });
@@ -607,10 +645,12 @@ const server = http.createServer(async (req, res) => {
       if (has('openJoin')) settings.openJoin = body.openJoin === true;
       if (has('inkMode')) settings.inkMode = body.inkMode === 'single' ? 'single' : 'original';
       if (has('inkColor') && COLOR_RE.test(body.inkColor)) settings.inkColor = body.inkColor.toLowerCase();
+      if (has('bgFit')) settings.bgFit = body.bgFit === 'contain' ? 'contain' : 'cover';
+      if (has('safeTop')) settings.safeTop = Math.max(0, Math.min(70, Math.round(Number(body.safeTop) || 0)));
       if (has('moderation')) settings.moderation = body.moderation === true;
       if (has('autoApproveSec')) settings.autoApproveSec = Math.max(0, Math.min(3600, Math.round(Number(body.autoApproveSec) || 0)));
       if (!before && settings.moderation && settings.autoApproveSec > 0) settings.autoSince = Date.now();
-      fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 1));
+      saveSettings();
       rescheduleAll();
       broadcast('settings', settings);
       return send(res, 200, settings);

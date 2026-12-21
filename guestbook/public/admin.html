@@ -58,6 +58,21 @@
   /* 색을 바꾼 글은 미리보기도 그 색으로 (글씨 모양으로 색을 오려냄) */
   .thumb .tint { width: 100%; height: 100%; -webkit-mask: var(--src) center / contain no-repeat; mask: var(--src) center / contain no-repeat; background: var(--c); filter: drop-shadow(0 0 6px var(--c)); }
 
+  .ledbtn { background: linear-gradient(135deg, #6c5cff, #b04cff); border-color: transparent; color: #fff; font-weight: 700; }
+  /* LED 배경 */
+  .bgpanel { margin: 0 20px 14px; border: 1px solid #2a2a3a; border-radius: 14px; background: #101018; }
+  .bgpanel summary { padding: 12px 16px; cursor: pointer; font-weight: 700; }
+  .bgbody { display: flex; gap: 18px; padding: 4px 16px 16px; flex-wrap: wrap; align-items: flex-start; }
+  .bgprev { position: relative; width: 420px; max-width: 100%; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; background: #000 center / cover no-repeat; border: 1px solid #333; }
+  .bgprev.contain { background-size: contain; }
+  .bgprev .zone { position: absolute; left: 0; right: 0; top: 0; background: repeating-linear-gradient(135deg, rgba(255,60,90,.35) 0 10px, rgba(255,60,90,.15) 10px 20px); border-bottom: 2px dashed #ff4d6d; }
+  .bgprev .zone span { position: absolute; right: 6px; bottom: 4px; font-size: 11px; background: rgba(0,0,0,.65); padding: 2px 6px; border-radius: 6px; }
+  .bgprev .empty { position: absolute; inset: 0; display: grid; place-items: center; color: #777; font-size: 13px; text-align: center; padding: 10px; }
+  .bgctl { display: flex; flex-direction: column; gap: 10px; font-size: 14px; color: #ccc; min-width: 260px; flex: 1; }
+  .bgctl .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .bgctl input[type=range] { width: 220px; }
+  .bgctl .hint { color: #777; font-size: 12px; line-height: 1.5; }
+  .bgctl .fit.on { background: #2a2a3c; border-color: #8a7cff; color: #fff; font-weight: 700; }
   /* LED 글씨 색 */
   .inkbar { padding: 0 20px 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; color: #bbb; }
   .inkbar b { color: #fff; margin-right: 4px; }
@@ -128,6 +143,7 @@
       </label>
     </div>
     <span style="flex:1"></span>
+    <a href="/display" target="_blank" rel="noopener" id="openLed"><button type="button" class="ledbtn">📺 LED 화면 열기 (새 탭)</button></a>
     <a id="zip" href="/api/export.zip"><button type="button">🖼 이미지 전체 저장 (ZIP)</button></a>
     <button id="sound" title="새 대기 글 알림음">🔔 알림음 켜짐</button>
     <button id="clear">LED 화면 비우기</button>
@@ -174,6 +190,31 @@
   </div>
   <div class="devs" id="devs"></div>
 </section>
+<details class="bgpanel" id="bgBox">
+  <summary>🖼 LED 배경 이미지 · 타이틀 영역 <span id="bgState" style="color:#888;font-weight:400"></span></summary>
+  <div class="bgbody">
+    <div class="bgprev" id="bgPrev"><div class="zone" id="bgZone"><span id="bgZoneLbl"></span></div><div class="empty" id="bgEmpty">배경 이미지가 없습니다<br>(기본 우주 배경 사용 중)</div></div>
+    <div class="bgctl">
+      <div class="row">
+        <label class="btnlike"><button type="button" id="bgPick">📤 배경 이미지 올리기</button></label>
+        <input type="file" id="bgFile" accept="image/png,image/jpeg,image/webp" hidden>
+        <button type="button" id="bgRemove">배경 없애기</button>
+      </div>
+      <div class="row">맞춤:
+        <button type="button" class="fit" data-fit="cover">화면 꽉 채우기</button>
+        <button type="button" class="fit" data-fit="contain">이미지 전체 보이기</button>
+      </div>
+      <div class="row">타이틀 영역 (위에서 <b id="safeVal">0</b>%)
+        <input type="range" id="safeTop" min="0" max="60" step="1">
+        <button type="button" id="bgGuide">LED에 선 표시</button>
+      </div>
+      <div class="hint">· 빨간 빗금 부분에는 응원 문구가 들어가지 않습니다. 배경 이미지의 타이틀이 가려지지 않게 조절하세요.<br>
+        · 배경 이미지를 쓰면 LED 화면의 글자 타이틀은 숨겨집니다 (이미지 속 타이틀 사용).<br>
+        · 권장: LED 화면과 같은 비율(보통 16:9), 가로 1920~3840px. 큰 이미지는 자동으로 줄여서 올립니다.<br>
+        · 미리보기는 16:9 기준입니다. 실제 LED 비율이 다르면 LED 화면에서 <b>선 표시</b>로 확인하세요.</div>
+    </div>
+  </div>
+</details>
 <details class="settings" id="settingsBox">
   <summary>📱 휴대폰 참여 QR · Wi-Fi 설정 <span style="color:#888;font-weight:400">(“누구나” 모드에서만 사용)</span></summary>
   <form class="form" id="settingsForm" autocomplete="off">
@@ -366,6 +407,71 @@
     document.getElementById('inkCustom').value = settings.inkColor || '#ffd36b';
   }
 
+  // ---------- LED 배경 이미지 ----------
+  const bgPrev = document.getElementById('bgPrev'), safeEl = document.getElementById('safeTop');
+  function paintBg(previewTop) {
+    const top = previewTop ?? settings.safeTop ?? 0;
+    bgPrev.style.backgroundImage = settings.bgImage ? `url("${settings.bgImage}")` : '';
+    bgPrev.classList.toggle('contain', settings.bgFit === 'contain');
+    document.getElementById('bgEmpty').style.display = settings.bgImage ? 'none' : '';
+    document.getElementById('bgRemove').disabled = !settings.bgImage;
+    document.getElementById('bgZone').style.height = top + '%';
+    document.getElementById('bgZone').style.display = top ? '' : 'none';
+    document.getElementById('bgZoneLbl').textContent = '응원 문구 안 들어감';
+    document.getElementById('safeVal').textContent = top;
+    if (previewTop == null) safeEl.value = top;
+    document.querySelectorAll('.bgctl .fit').forEach(b => b.classList.toggle('on', b.dataset.fit === (settings.bgFit || 'cover')));
+    document.getElementById('bgState').textContent = settings.bgImage ? `(사용 중 · 타이틀 영역 ${settings.safeTop || 0}%)` : '(기본 우주 배경)';
+  }
+  // 큰 이미지는 브라우저에서 줄여서 JPG로 (업로드 빠르게, 서버 용량 제한 안쪽으로)
+  function shrink(file) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const im = new Image();
+      im.onload = () => {
+        const k = Math.min(1, 3840 / im.width, 2160 / im.height);
+        const c = document.createElement('canvas');
+        c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+        const g = c.getContext('2d');
+        g.fillStyle = '#000'; g.fillRect(0, 0, c.width, c.height);
+        g.drawImage(im, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        let q = 0.92, out = c.toDataURL('image/jpeg', q);
+        while (out.length > 9e6 && q > 0.5) { q -= 0.1; out = c.toDataURL('image/jpeg', q); }
+        resolve(out);
+      };
+      im.onerror = () => { URL.revokeObjectURL(url); reject(new Error('이미지를 읽을 수 없습니다')); };
+      im.src = url;
+    });
+  }
+  document.getElementById('bgPick').onclick = () => document.getElementById('bgFile').click();
+  document.getElementById('bgFile').onchange = async (ev) => {
+    const f = ev.target.files[0]; ev.target.value = '';
+    if (!f) return;
+    const btn = document.getElementById('bgPick'); btn.disabled = true; btn.textContent = '올리는 중…';
+    try {
+      const image = await shrink(f);
+      const r = await post('/api/background', { image });
+      if (r.ok) { settings = await r.json(); paintBg(); }
+    } catch (e) { alert(e.message); }
+    btn.disabled = false; btn.textContent = '📤 배경 이미지 올리기';
+  };
+  document.getElementById('bgRemove').onclick = async () => {
+    if (!confirm('배경 이미지를 없애고 기본 우주 배경으로 돌아갈까요?')) return;
+    const r = await call('/api/background', { method: 'DELETE' });
+    if (r.ok) { settings = await r.json(); paintBg(); }
+  };
+  document.querySelectorAll('.bgctl .fit').forEach(b => b.onclick = async () => {
+    const r = await post('/api/settings', { bgFit: b.dataset.fit });
+    if (r.ok) { settings = await r.json(); paintBg(); }
+  });
+  safeEl.oninput = () => paintBg(+safeEl.value);
+  safeEl.onchange = async () => {
+    const r = await post('/api/settings', { safeTop: +safeEl.value });
+    if (r.ok) { settings = await r.json(); paintBg(); }
+  };
+  document.getElementById('bgGuide').onclick = () => post('/api/control', { action: 'guide' });
+
   async function decide(id, action) {
     const e = items.get(id);
     if (!e) return;
@@ -553,6 +659,7 @@
     paintMod();
     paintJoin();
     paintInk();
+    paintBg();
     loadDevices();
     document.getElementById('pinnote').innerHTML = info.adminPin
       ? `다른 기기에서 관리자 접속 시 PIN: <b>${info.adminPin}</b>` : '';
@@ -593,7 +700,7 @@
   es.addEventListener('status', ev => upsert(JSON.parse(ev.data)));
   es.addEventListener('recolor', ev => upsert(JSON.parse(ev.data)));
   es.addEventListener('deleted', ev => { items.delete(JSON.parse(ev.data).id); render(); });
-  es.addEventListener('settings', ev => { settings = JSON.parse(ev.data); paintMod(); paintJoin(); paintInk(); render(); });
+  es.addEventListener('settings', ev => { settings = JSON.parse(ev.data); paintMod(); paintJoin(); paintInk(); paintBg(); render(); });
   es.addEventListener('devices', ev => {
     const before = devices.length;
     devices = JSON.parse(ev.data); renderDevices();

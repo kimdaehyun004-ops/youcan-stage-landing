@@ -11,7 +11,11 @@
     font-family: -apple-system, "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", "Malgun Gothic", sans-serif;
     font-weight: 800; letter-spacing: -0.02em; font-size: 5vh; color: rgba(255,255,255,0.9);
     text-shadow: 0 0 1.2vh rgba(0,0,0,.95), 0 0 3vh rgba(0,0,0,.85), 0 0 2.4vh rgba(255,200,140,0.55); }
-  #title:empty { display: none; }
+  #title:empty, body.hasbg #title { display: none; }
+  #guide { position: fixed; left: 0; right: 0; top: 0; z-index: 4; pointer-events: none; display: none;
+    background: repeating-linear-gradient(135deg, rgba(255,60,90,.28) 0 14px, rgba(255,60,90,.12) 14px 28px); border-bottom: 3px dashed #ff4d6d; }
+  #guide span { position: absolute; left: 50%; bottom: 1.2vh; transform: translateX(-50%); padding: .6vh 1.4vh; border-radius: 1vh; background: rgba(0,0,0,.7);
+    color: #fff; font: 700 2vh -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif; white-space: nowrap; }
   /* 제목 뒤로 지나가는 방명록에 가려 읽기 어렵지 않도록 상단을 살짝 어둡게 */
   #title:not(:empty)::before { content: ''; position: fixed; left: 0; right: 0; top: 0; height: 15vh; z-index: -1;
     background: linear-gradient(to bottom, rgba(0,0,0,.75), rgba(0,0,0,.35) 60%, transparent); }
@@ -30,13 +34,14 @@
 <body>
 <canvas id="c"></canvas>
 <div id="title"></div>
+<div id="guide"><span>이 위로는 응원 문구가 들어가지 않습니다 (타이틀 영역)</span></div>
 <div id="qrbox"></div>
 <div id="offline" title="서버 연결 끊김 — 자동 재연결 중"></div>
 <div id="help" class="hidden">
   <b>LED 송출 화면 단축키</b><br>
   F : 전체화면 &nbsp; H : 도움말 숨기기/보이기<br>
   T : 새 글 테스트(가짜 손글씨) &nbsp; C : 화면 비우기 &nbsp; R : 전체 다시 불러오기<br>
-  Q : 휴대폰 참여 QR 보이기/숨기기
+  Q : 휴대폰 참여 QR 보이기/숨기기 &nbsp; G : 타이틀 영역 표시
 </div>
 <script src="/vendor/qrcode.js"></script>
 <script src="/qr-common.js"></script>
@@ -77,9 +82,34 @@
   }
 
   // ================= 배경 =================
+  // 관리자가 올린 배경 이미지 + 위쪽 '타이틀 영역'(글씨가 들어가지 않는 부분)
+  const view = { bgImage: '', bgFit: 'cover', safeTop: 0 };
+  let bgImg = null;
+  const topLimit = () => (H * (view.safeTop || 0)) / 100; // 이 y값 위로는 글씨를 그리지 않음
+  function applyView(st) {
+    const changedTop = (st.safeTop || 0) !== view.safeTop;
+    view.bgFit = st.bgFit === 'contain' ? 'contain' : 'cover';
+    view.safeTop = Math.max(0, Math.min(70, +st.safeTop || 0));
+    if ((st.bgImage || '') !== view.bgImage) {
+      view.bgImage = st.bgImage || '';
+      document.body.classList.toggle('hasbg', !!view.bgImage);
+      if (!view.bgImage) bgImg = null;
+      else { const im = new Image(); im.onload = () => { if (view.bgImage === st.bgImage) bgImg = im; }; im.src = view.bgImage; }
+    }
+    if (changedTop) { relocateAll(); showGuide(4); }
+  }
+  const guideEl = document.getElementById('guide');
+  let guideTimer = null;
+  function showGuide(sec) {
+    clearTimeout(guideTimer);
+    if (!view.safeTop) { guideEl.style.display = 'none'; return; }
+    guideEl.style.height = view.safeTop + 'vh';
+    guideEl.style.display = 'block';
+    if (sec) guideTimer = setTimeout(() => (guideEl.style.display = 'none'), sec * 1000);
+  }
   let stars = [];
   function initStars() {
-    const n = CFG.bg === 'black' ? 0 : Math.round((W * H) / 9000);
+    const n = CFG.bg === 'black' ? 0 : Math.round((W * H) / 9000 * (view.bgImage ? 0.35 : 1));
     stars = Array.from({ length: n }, () => ({
       x: Math.random() * W, y: Math.random() * H, r: Math.random() * 1.4 + 0.3,
       a: Math.random() * 0.6 + 0.2, tw: Math.random() * 2 + 0.5, ph: Math.random() * 6.28, vy: -(Math.random() * 6 + 2),
@@ -88,7 +118,12 @@
   function drawBackground(t, dt) {
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, W, H);
-    if (CFG.bg === 'aurora') {
+    if (bgImg) {
+      // 배경 이미지: 꽉 채우기(cover) 또는 전체 보이기(contain), 가운데 정렬
+      const k = (view.bgFit === 'contain' ? Math.min : Math.max)(W / bgImg.width, H / bgImg.height);
+      const iw = bgImg.width * k, ih = bgImg.height * k;
+      ctx.drawImage(bgImg, (W - iw) / 2, (H - ih) / 2, iw, ih);
+    } else if (CFG.bg === 'aurora') {
       const blobs = [
         { c: '90,60,255', x: 0.25 + 0.12 * Math.sin(t * 0.05), y: 0.75 + 0.08 * Math.cos(t * 0.04), r: 0.65 },
         { c: '255,90,170', x: 0.78 + 0.1 * Math.cos(t * 0.045), y: 0.3 + 0.1 * Math.sin(t * 0.06), r: 0.55 },
@@ -105,9 +140,11 @@
       }
       ctx.globalCompositeOperation = 'source-over';
     }
+    const st0 = bgImg ? topLimit() : 0;
     for (const s of stars) {
       s.y += s.vy * dt * CFG.speed;
-      if (s.y < -2) { s.y = H + 2; s.x = Math.random() * W; }
+      if (s.y < st0 - 2) { s.y = H + 2; s.x = Math.random() * W; }
+      if (s.y < st0) continue;
       ctx.globalAlpha = s.a * (0.6 + 0.4 * Math.sin(t * s.tw + s.ph));
       ctx.fillStyle = '#fff';
       ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 6.283); ctx.fill();
@@ -203,7 +240,8 @@
     // 다른 글들과 최대한 겹치지 않는 위치를 몇 번 시도해서 고름
     let best = null, bestD = -1;
     for (let k = 0; k < 14; k++) {
-      const x = W * (0.1 + Math.random() * 0.8), y = H * (0.14 + Math.random() * 0.74);
+      const top = topLimit(), area = H - top;
+      const x = W * (0.1 + Math.random() * 0.8), y = top + area * ((top ? 0.12 : 0.14) + Math.random() * (top ? 0.76 : 0.74));
       let d = Infinity;
       for (const it of items.values()) if (it.state !== 'leaving') d = Math.min(d, Math.hypot(it.hx - x, it.hy - y));
       if (d > bestD) { bestD = d; best = { x, y }; }
@@ -231,12 +269,12 @@
         alpha: 0,
         state: featured ? 'featured' : 'floating',
         stateAt: now,
-        x: featured ? W / 2 : spot.x, y: featured ? H / 2 : spot.y,
+        x: featured ? W / 2 : spot.x, y: featured ? midY() : spot.y,
         scale: featured ? 0 : 1,
       };
       items.set(entry.id, it);
       if (featured) {
-        burst(W / 2, H / 2, it.color, 90);
+        burst(W / 2, midY(), it.color, 90);
         // 같은 순간 여러 개가 들어오면 중앙에서 겹치지 않도록 이전 주인공은 바로 자리로 보냄
         for (const o of items.values()) if (o !== it && o.state === 'featured') { o.state = 'settling'; o.stateAt = now; o.sx = o.x; o.sy = o.y; o.sw = (o.w || 0) * o.scale || null; }
       }
@@ -249,6 +287,15 @@
     const alive = [...items.values()].filter(i => i.state !== 'leaving').sort((a, b) => a.born - b.born);
     const extra = alive.length - CFG.max;
     for (let i = 0; i < extra; i++) { alive[i].state = 'leaving'; alive[i].stateAt = performance.now() / 1000; }
+  }
+
+  // 글씨가 다닐 수 있는 영역의 세로 가운데
+  const midY = () => topLimit() + (H - topLimit()) / 2;
+  // 타이틀 영역이 바뀌면 그 안에 있던 글씨를 아래 영역으로 옮김
+  function relocateAll() {
+    for (const it of items.values()) {
+      if (it.hy < topLimit() + 40) { const sp = pickSpot(); it.hx = sp.x; it.hy = sp.y; }
+    }
   }
 
   const ease = (x) => 1 - Math.pow(1 - Math.min(1, Math.max(0, x)), 3);
@@ -266,7 +313,10 @@
       it.hy += it.vy * it.z * dt * sp;
       const bw = baseWidth(it.sprite) * (0.55 + it.z * 0.6);
       const margin = bw * 0.6;
-      if (it.hy < -margin) it.hy = H + margin;
+      const top = topLimit();
+      // 위로 올라가다 타이틀 영역에 닿으면 사라지고 아래에서 다시 등장
+      const halfH = bw * (it.sprite.h / it.sprite.w) / 2;
+      if (it.hy < (top ? top + halfH : -margin)) it.hy = H + margin;
       if (it.hx < -margin) it.hx = W + margin;
       if (it.hx > W + margin) it.hx = -margin;
 
@@ -281,12 +331,12 @@
 
       if (it.state === 'featured') {
         // 새 글: 중앙에 크게 '뿅' 등장 → 잠시 머묾
-        const big = Math.min(W * 0.62, H * 0.62 * (it.sprite.w / it.sprite.h));
+        const big = Math.min(W * 0.62, (H - topLimit()) * 0.62 * (it.sprite.w / it.sprite.h));
         w = big;
         const k = easeBack(age / 0.9);
         scale = k * (1 + Math.sin(t * 1.4) * 0.015);
         x = W / 2 + Math.sin(t * 0.9) * W * 0.01;
-        y = H / 2 + Math.sin(t * 1.2) * H * 0.012;
+        y = midY() + Math.sin(t * 1.2) * H * 0.012;
         alpha = Math.min(1, age / 0.4);
         it.x = x; it.y = y; it.scale = scale; it.w = w;
         if (age > CFG.hold) { it.state = 'settling'; it.stateAt = t; it.sx = x; it.sy = y; it.sw = w * scale; }
@@ -308,6 +358,12 @@
         if (alpha <= 0) { items.delete(it.id); continue; }
       }
 
+      // 타이틀 영역 가까이 가면 서서히 사라짐
+      if (topLimit() && it.state !== 'featured') {
+        const hh = (w * scale) * (it.sprite.h / it.sprite.w) / 2;
+        const edge = y - hh - topLimit();               // 글씨 윗부분과 경계선 사이 거리
+        alpha *= Math.max(0, Math.min(1, edge / (H * 0.08)));
+      }
       // 깊이감: 먼 것은 투명하게
       const depthAlpha = it.state === 'featured' || it.state === 'settling' ? 1 : 0.45 + it.z * 0.55;
       const sp2 = it.sprite;
@@ -334,8 +390,12 @@
     last = t;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     drawBackground(t, dt);
+    // 타이틀 영역 위로는 글씨·반짝이가 절대 그려지지 않도록 잘라냄
+    ctx.save();
+    if (topLimit()) { ctx.beginPath(); ctx.rect(0, topLimit(), W, H - topLimit()); ctx.clip(); }
     updateAndDraw(t, dt);
     drawSparks(dt);
+    ctx.restore();
     requestAnimationFrame(frame);
   }
 
@@ -344,6 +404,7 @@
     try {
       const st = await (await fetch('/api/settings', { cache: 'no-store' })).json();
       ink = { inkMode: st.inkMode || 'original', inkColor: st.inkColor || '#ffd36b' };
+      applyView(st); initStars();
       const r = await fetch('/api/signatures', { cache: 'no-store' });
       const list = await r.json();
       const now = performance.now() / 1000;
@@ -371,6 +432,9 @@
     es.addEventListener('settings', (ev) => {
       renderQr();
       const st = JSON.parse(ev.data);
+      const hadBg = !!view.bgImage;
+      applyView(st);
+      if (hadBg !== !!view.bgImage) initStars();
       if (st.inkMode !== ink.inkMode || st.inkColor !== ink.inkColor) {
         ink = { inkMode: st.inkMode, inkColor: st.inkColor };
         for (const it of items.values()) retint(it);
@@ -384,6 +448,7 @@
     es.addEventListener('control', (ev) => {
       const { action, id } = JSON.parse(ev.data);
       if (action === 'clear-screen') clearScreen();
+      if (action === 'guide') showGuide(6);
       if (action === 'reload-all') { items.clear(); loadAll(); }
       if (action === 'replay' && id) {
         const it = items.get(id);
@@ -441,6 +506,7 @@
     if (k === 'c') clearScreen();
     if (k === 'r') { items.clear(); loadAll(); }
     if (k === 'q') { CFG.qr = !CFG.qr; renderQr(); }
+    if (k === 'g') { if (guideEl.style.display === 'block') guideEl.style.display = 'none'; else showGuide(0); }
   });
   // 마우스를 움직이면 잠깐 커서/도움말 표시
   let mouseTimer;

@@ -95,7 +95,7 @@
       if (!view.bgImage) bgImg = null;
       else { const im = new Image(); im.onload = () => { if (view.bgImage === st.bgImage) bgImg = im; }; im.src = view.bgImage; }
     }
-    view.titleSize = Math.max(5, Math.min(50, +st.titleSize || 18));
+    view.titleSize = Math.max(5, Math.min(50, +st.titleSize || 24));
     if ((st.titleImage || '') !== view.titleImage) {
       view.titleImage = st.titleImage || '';
       if (!view.titleImage) titleImg = null;

@@ -427,10 +427,10 @@
     const tp = document.getElementById('ttlPrev');
     tp.style.display = settings.titleImage ? '' : 'none';
     if (settings.titleImage && tp.getAttribute('src') !== settings.titleImage) tp.src = settings.titleImage;
-    tp.style.height = (settings.titleSize || 18) + '%';
+    tp.style.height = (settings.titleSize || 24) + '%';
     document.getElementById('ttlRemove').disabled = !settings.titleImage;
-    document.getElementById('ttlVal').textContent = settings.titleSize || 18;
-    if (document.activeElement !== document.getElementById('ttlSize')) document.getElementById('ttlSize').value = settings.titleSize || 18;
+    document.getElementById('ttlVal').textContent = settings.titleSize || 24;
+    if (document.activeElement !== document.getElementById('ttlSize')) document.getElementById('ttlSize').value = settings.titleSize || 24;
     document.getElementById('bgRemove').disabled = !settings.bgImage;
     document.getElementById('bgZone').style.height = top + '%';
     document.getElementById('bgZone').style.display = top ? '' : 'none';

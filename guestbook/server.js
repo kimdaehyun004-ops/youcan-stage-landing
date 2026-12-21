@@ -292,7 +292,7 @@ let settings = {
   bgFit: 'cover',      // 'cover' = 화면 꽉 채우기 / 'contain' = 이미지 전체 보이기
   safeTop: 0,          // 위에서 몇 %까지 글씨가 들어가지 않게 할지 (배경 이미지 속 타이틀 보호)
   titleImage: '',      // 타이틀 이미지(투명 PNG) — 기본 우주 배경 위 상단 가운데에 얹음
-  titleSize: 18,       // 타이틀 이미지 높이 (화면 높이의 %)
+  titleSize: 24,       // 타이틀 이미지 높이 (화면 높이의 %)
 };
 try { Object.assign(settings, JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'))); } catch (_) {}
 // 서버가 초기화되어(무료 플랜 등) 배경 파일이 사라졌으면 설정도 비움
@@ -668,7 +668,7 @@ const server = http.createServer(async (req, res) => {
       if (has('inkColor') && COLOR_RE.test(body.inkColor)) settings.inkColor = body.inkColor.toLowerCase();
       if (has('bgFit')) settings.bgFit = body.bgFit === 'contain' ? 'contain' : 'cover';
       if (has('titleSize')) {
-        settings.titleSize = Math.max(5, Math.min(50, Math.round(Number(body.titleSize) || 18)));
+        settings.titleSize = Math.max(5, Math.min(50, Math.round(Number(body.titleSize) || 24)));
         if (settings.titleImage && !has('safeTop')) settings.safeTop = titleSafeTop();
       }
       if (has('safeTop')) settings.safeTop = Math.max(0, Math.min(70, Math.round(Number(body.safeTop) || 0)));

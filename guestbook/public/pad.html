@@ -7,6 +7,9 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#07070f">
+<link rel="manifest" href="/pad.webmanifest">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="방명록">
 <title>방명록 작성</title>
 <style>
   :root {
@@ -30,6 +33,9 @@
   header h1 { margin: 0; font-size: clamp(18px, 2.6vw, 26px); font-weight: 700; letter-spacing: -0.02em; }
   header h1 small { display: block; font-size: 0.55em; font-weight: 400; color: var(--muted); margin-top: 2px; letter-spacing: 0; }
   .status { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+  .fsbtn { margin-left: 10px; padding: 7px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.06); color: #fff; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+  .fsbtn:active { transform: scale(.96); }
+  .fsbtn[hidden] { display: none; }
   .dot { width: 9px; height: 9px; border-radius: 50%; background: #f55; box-shadow: 0 0 8px #f55; transition: background .3s, box-shadow .3s; }
   .dot.on { background: #4ade80; box-shadow: 0 0 8px #4ade80; }
 
@@ -104,7 +110,7 @@
 <div class="app">
   <header>
     <h1 id="title">방명록<small id="subtitle">손가락이나 펜으로 자유롭게 남겨주세요</small></h1>
-    <div class="status"><span id="qinfo"></span><span class="dot" id="dot"></span><span id="conn">연결 확인 중</span></div>
+    <div class="status"><span id="qinfo"></span><span class="dot" id="dot"></span><span id="conn">연결 확인 중</span><button class="fsbtn" id="fsBtn" type="button" hidden>⛶ 전체화면</button></div>
   </header>
 
   <div class="board-wrap" id="wrap">
@@ -193,6 +199,25 @@
     redraw();
   }
   window.addEventListener('resize', resize);
+
+  // ---------- 전체화면 버튼 ----------
+  // 브라우저 주소창·탭을 숨김. 지원하지 않는 기기(예: 아이폰 Safari)에서는 버튼을 숨김
+  const fsBtn = document.getElementById('fsBtn');
+  const root = document.documentElement;
+  const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
+  const fsReq = root.requestFullscreen || root.webkitRequestFullscreen;
+  const fsExit = document.exitFullscreen || document.webkitExitFullscreen;
+  const standalone = matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches || navigator.standalone;
+  if (fsReq && !standalone) fsBtn.hidden = false;
+  function paintFs() { fsBtn.textContent = fsEl() ? '✕ 전체화면 끝내기' : '⛶ 전체화면'; }
+  fsBtn.addEventListener('click', async () => {
+    try {
+      if (fsEl()) await fsExit.call(document);
+      else await fsReq.call(root, { navigationUI: 'hide' });
+    } catch (e) { toast('이 기기에서는 전체화면을 쓸 수 없어요'); }
+  });
+  document.addEventListener('fullscreenchange', () => { paintFs(); resize(); });
+  document.addEventListener('webkitfullscreenchange', () => { paintFs(); resize(); });
 
   function drawStroke(g, s) {
     const pts = s.pts;

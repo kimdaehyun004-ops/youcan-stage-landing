@@ -301,6 +301,13 @@ for (const k of ['bgImage', 'titleImage']) {
 }
 // 타이틀 이미지 아래까지를 '글씨가 들어가지 않는 영역'으로 (위 여백 3% + 타이틀 + 아래 여백 3%)
 const titleSafeTop = () => Math.min(70, 3 + settings.titleSize + 3);
+// 기본 타이틀: public/title-default.png 가 있으면 서버가 켜질 때 자동 적용 (무료 플랜에서 서버가 초기화돼도 유지)
+// 관리자가 '타이틀 빼기'를 누른 경우(titleRemoved)에는 적용하지 않음
+const DEFAULT_TITLE = '/title-default.png';
+if (!settings.titleImage && !settings.titleRemoved && fs.existsSync(path.join(PUBLIC_DIR, 'title-default.png'))) {
+  settings.titleImage = DEFAULT_TITLE;
+  if (!settings.safeTop) settings.safeTop = titleSafeTop();
+}
 function saveSettings() { fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 1)); }
 // 온라인에서는 Wi-Fi 비밀번호를 관리자에게만 보여줌 (현장 공유기 모드에서는 QR 안내화면이 써야 하므로 그대로)
 function publicSettings(admin) {
@@ -392,6 +399,7 @@ const server = http.createServer(async (req, res) => {
       for (const f of fs.readdirSync(BG_DIR)) if (f.startsWith(prefix)) try { fs.unlinkSync(path.join(BG_DIR, f)); } catch (_) {}
       if (req.method === 'DELETE') {
         settings[key] = '';
+        if (isTitle) settings.titleRemoved = true;
         if (isTitle && !settings.bgImage) settings.safeTop = 0;
       } else {
         const body = JSON.parse(await readBody(req));
@@ -401,6 +409,7 @@ const server = http.createServer(async (req, res) => {
         const name = prefix + Date.now().toString(36) + '.' + ext;
         fs.writeFileSync(path.join(BG_DIR, name), Buffer.from(m[2], 'base64'));
         settings[key] = '/bg/' + name;
+        if (isTitle) settings.titleRemoved = false;
         if (isTitle) settings.safeTop = titleSafeTop();          // 타이틀 아래까지 자동으로 비움
         else if (!settings.safeTop) settings.safeTop = 22;       // 배경 속 타이틀용 기본값
       }

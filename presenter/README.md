@@ -29,28 +29,57 @@ PPT / PDF 를 **트리플 모니터**로 운용하는 발표 운영 도구. 설�
 
 ---
 
-## 받기
+## 쓰는 법
 
-압축 파일 한 개로 받습니다 (설치 불필요, 인터넷 없이도 동작):
+### 1. 링크로 열기 (권장 — 어떤 PC에서나)
+
+사이트에 배포돼 있으므로 **설치할 것이 없습니다.** Chrome 또는 Edge 로 열기만 하면 됩니다.
 
 ```
-https://github.com/kimdaehyun004-ops/youcan-stage-landing/archive/refs/heads/ccr-29c10ee4-4roej8.zip
+https://<사이트 주소>/presenter/
 ```
 
-압축을 풀면 `youcan-stage-landing-ccr-29c10ee4-4roej8/presenter/` 안에 들어 있습니다.
+행사장 PC, 대여 노트북, 남의 PC — 주소만 알면 됩니다.
 
-## 실행
+### 2. 앱으로 설치 (한 번 해두면 편함)
+
+위 주소를 연 다음 우측 상단 **‘앱으로 설치’** 버튼을 누르면:
+
+- 바탕화면 아이콘이 생기고, 주소창 없는 전용 창으로 뜹니다
+- 앱 파일과 pdf.js 엔진이 PC에 저장돼 **인터넷 없이도 열립니다**
+
+상단 **‘오프라인 준비 완료’** 배지가 뜨면 저장이 끝난 상태입니다. 행사장 와이파이가 끊겨도
+그 PC에서는 그대로 동작합니다. (브라우저 데이터를 지우면 다시 받아야 합니다.)
+
+> 발표자가 고른 PDF 는 `blob:` 으로만 다뤄집니다. **서버로 올라가지도, 캐시에 남지도 않습니다.**
+
+### 3. 로컬에서 직접 (인터넷이 아예 없는 PC)
+
+저장소를 통째로 받아서 로컬 서버로 띄웁니다.
 
 - **Windows**: `presenter\start.bat` 더블클릭 → 브라우저가 자동으로 열립니다
-  (Python 이나 Node.js 중 하나가 깔려 있어야 합니다. 없으면 안내가 뜹니다)
-- **macOS / Linux**: `./presenter/serve.sh`
+  (Python / Node.js 중 하나가 있으면 그걸 씁니다. 둘 다 없으면 `serve.ps1` 로 띄울지 물어봅니다)
+- **macOS / Linux**: `./presenter/serve.sh` → `http://localhost:8123/presenter/`
 
-```bash
-./presenter/serve.sh          # 기본 8123 포트
-# → http://localhost:8123/presenter/ 를 Chrome 또는 Edge 로 연다
+폴더에서 PowerShell 을 열고 직접 쳐도 됩니다:
+
+```
+py -3 -m http.server 8123 --bind 127.0.0.1
 ```
 
-`file://` 로 열면 동작하지 않습니다. 화면 캡처·창 관리 API 는 **보안 컨텍스트**(localhost 또는 https)에서만 허용됩니다.
+`file://` 로 더블클릭해서 여는 건 **동작하지 않습니다.** 화면 캡처·창 관리 API 는
+**보안 컨텍스트**(https 또는 localhost)에서만 허용됩니다.
+
+### 브라우저 요구사항
+
+| 기능 | Chrome / Edge | Firefox / Safari |
+|---|---|---|
+| PDF 모드·타이머·3창 동기화 | ○ | ○ |
+| 라이브 화면 캡처 (PPT 애니메이션) | ○ | △ (Safari 제한) |
+| 모니터 자동 감지·자동 배치 | ○ | ✕ (창을 손으로 옮겨야 함) |
+| 앱으로 설치 / 오프라인 | ○ | ✕ |
+
+→ **Chrome 또는 Edge 를 쓰세요.**
 
 ---
 
